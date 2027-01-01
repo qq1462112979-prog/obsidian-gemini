@@ -4,6 +4,7 @@ import { Logger } from '../utils/logger';
 import { getVaultTools } from '../tools/vault';
 import type { ObsidianGemini } from '../types/plugin';
 import { featureStatus, providerBoundAvailable } from '../api/provider-status';
+import { resolveWebSearchEngine } from '../services/web-search-backends';
 
 interface ToolSource {
 	name: string;
@@ -13,7 +14,7 @@ interface ToolSource {
 	 * and always register.
 	 */
 	gate?: (plugin: ObsidianGemini) => boolean;
-	getTools: () => Tool[] | Promise<Tool[]>;
+	getTools: (plugin?: ObsidianGemini) => Tool[] | Promise<Tool[]>;
 }
 
 /**
@@ -43,7 +44,10 @@ export class ToolRegistrar {
 		{
 			name: 'web',
 			gate: (plugin) => featureStatus(plugin, 'webSearch') === 'ok',
-			getTools: () => import('../tools/web-tools').then((m) => m.getWebTools()),
+			getTools: (plugin) =>
+				import('../tools/web-tools').then((m) =>
+					m.getWebTools(plugin ? resolveWebSearchEngine(plugin.settings) : undefined)
+				),
 		},
 		{
 			name: 'maps',
@@ -82,7 +86,7 @@ export class ToolRegistrar {
 	async registerAll(registry: ToolRegistry, logger: Logger, plugin: ObsidianGemini): Promise<void> {
 		for (const source of ToolRegistrar.activeSources(plugin)) {
 			try {
-				const tools = await source.getTools();
+				const tools = await source.getTools(plugin);
 				for (const tool of tools) {
 					registry.registerTool(tool);
 				}

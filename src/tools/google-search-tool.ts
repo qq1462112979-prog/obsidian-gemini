@@ -5,7 +5,19 @@ import { runGroundingTool } from './grounding-tool-runner';
 import { featureModel } from '../api/feature-routing';
 import { resolveGenerateContentModel } from '../models';
 import { resolveWebSearchEngine, searchWithDuckDuckGo, searchWithTavily } from '../services/web-search-backends';
+import { DEFAULT_WEB_SEARCH_ENGINE, type WebSearchEngine } from '../types/settings';
 import { getRawErrorMessage } from '../utils/error-utils';
+
+function engineLabelFor(engine: WebSearchEngine): string {
+	switch (engine) {
+		case 'tavily':
+			return 'Tavily';
+		case 'duckduckgo':
+			return 'DuckDuckGo';
+		default:
+			return 'Google';
+	}
+}
 
 /**
  * Web Search tool. Routes to Gemini Search Grounding (default), Tavily Search API,
@@ -13,30 +25,47 @@ import { getRawErrorMessage } from '../utils/error-utils';
  */
 export class GoogleSearchTool implements Tool {
 	name = 'google_search';
-	displayName = 'Google Search';
+	displayName: string;
 	category = ToolCategory.READ_ONLY;
 	classification = ToolClassification.EXTERNAL;
-	description =
-		'Search Google for current, up-to-date information from the web. Returns an answer with inline citations and source links. Use this for quick factual lookups, recent news, statistics, or information that may have changed since training. The query you provide is used as the core search input — keep queries focused and specific for best results.';
+	description: string;
+	private readonly engineLabel: string;
 
-	parameters = {
-		type: 'object' as const,
+	parameters: {
+		type: 'object';
 		properties: {
 			query: {
-				type: 'string' as const,
-				description: 'The search query to send to Google',
-			},
-		},
-		required: ['query'],
+				type: 'string';
+				description: string;
+			};
+		};
+		required: string[];
 	};
+
+	constructor(engine: WebSearchEngine = DEFAULT_WEB_SEARCH_ENGINE) {
+		const label = engineLabelFor(engine);
+		this.engineLabel = label;
+		this.displayName = `${label} Search`;
+		this.description = `Search ${label} for current, up-to-date information from the web. Returns an answer with inline citations and source links. Use this for quick factual lookups, recent news, statistics, or information that may have changed since training. The query you provide is used as the core search input — keep queries focused and specific for best results.`;
+		this.parameters = {
+			type: 'object' as const,
+			properties: {
+				query: {
+					type: 'string' as const,
+					description: `The search query to send to ${label}`,
+				},
+			},
+			required: ['query'],
+		};
+	}
 
 	getProgressDescription(params: { query: string }): string {
 		if (params.query) {
 			// Truncate long queries
 			const query = params.query.length > 30 ? params.query.substring(0, 27) + '...' : params.query;
-			return `Searching Google for "${query}"`;
+			return `Searching ${this.engineLabel} for "${query}"`;
 		}
-		return 'Searching Google';
+		return `Searching ${this.engineLabel}`;
 	}
 
 	async execute(params: { query: string }, context: ToolExecutionContext): Promise<ToolResult> {

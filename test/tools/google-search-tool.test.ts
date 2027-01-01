@@ -538,4 +538,25 @@ describe('GoogleSearchTool', () => {
 			expect(result.error).toBe('Google search failed: 42');
 		});
 	});
+
+	describe('engine-specific display metadata', () => {
+		it('should expose DuckDuckGo labels when constructed for duckduckgo', () => {
+			const ddgTool = new GoogleSearchTool('duckduckgo');
+			expect(ddgTool.name).toBe('google_search');
+			expect(ddgTool.displayName).toBe('DuckDuckGo Search');
+			expect(ddgTool.description).toContain('Search DuckDuckGo');
+			expect(ddgTool.parameters.properties.query.description).toContain('DuckDuckGo');
+			expect(ddgTool.getProgressDescription({ query: 'AI news' })).toBe('Searching DuckDuckGo for "AI news"');
+			expect(ddgTool.getProgressDescription({ query: '' })).toBe('Searching DuckDuckGo');
+		});
+
+		it('should expose Tavily labels when constructed for tavily', () => {
+			const tavilyTool = new GoogleSearchTool('tavily');
+			expect(tavilyTool.name).toBe('google_search');
+			expect(tavilyTool.displayName).toBe('Tavily Search');
+			expect(tavilyTool.description).toContain('Search Tavily');
+			expect(tavilyTool.parameters.properties.query.description).toContain('Tavily');
+			expect(tavilyTool.getProgressDescription({ query: 'AI news' })).toBe('Searching Tavily for "AI news"');
+		});
+	});
 });
