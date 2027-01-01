@@ -5,8 +5,8 @@
 
 ## 1. 当前状态
 
-- **当前阶段**：P2（P2-A 上下文治理闭环 + P2-B Local RAG 可配置精细筛选规则）全部完成并部署。
-- **下一步动作**：推进 P1 基于通用 WebSearch（Tavily/DuckDuckGo）+ 本地 WebFetch + Local RAG 的客户端 DeepResearch 去 Gemini 化。
+- **当前阶段**：P2（P2-A 上下文治理闭环 + P2-B Local RAG 可配置精细筛选规则）全部完成并部署；`DeepResearch` 去 Gemini 化已登记为本地待办（MyProjects Issue + 下方路线图），当前暂缓。
+- **下一步动作**：日常使用验证 P2-A/P2-B；按需开启客户端 DeepResearch 或上游同步。
 - **当前阻塞项**：无。
 
 ## 2. 模块进度与演进路线图
@@ -27,8 +27,8 @@
 - [x] **P1 · WebSearch & WebFetch 去 Gemini 化（Tavily + DuckDuckGo）**：
   - `Features → 网络搜索` 新增 `搜索引擎` 切换（`Google Gemini` / `Tavily` / `DuckDuckGo（免密钥）` / `关闭`），Tavily 密钥存 Obsidian `SecretStorage`。
   - 选 Tavily 或 DuckDuckGo 时，`google_search` 走独立后端，`fetch_url` 自动走内置 `requestUrl + Turndown` 直出 Markdown，完全脱离 Gemini 额度。
-- [ ] **P1 · 客户端 DeepResearch 去 Gemini 化**：
-  - 基于通用 WebSearch + WebFetch + 本地 Local RAG 编排多轮研究报告。
+- [ ] **Backlog（暂缓 · 已记入 MyProjects Issue）· 客户端 DeepResearch 去 Gemini 化**：
+  - 基于已落地的通用 WebSearch（Tavily/DuckDuckGo）+ 本地直连 WebFetch + Local RAG，用任意对话模型编排多轮研究报告（支持 `vault_only` / `web_only` / `both` 与 `background: true` 后台落盘）。当前使用频率低，挂起待按需启动。
 - [x] **P2-B · RAG 可配置精细筛选规则**：
   - 新增纯函数过滤引擎 `src/services/local-rag/rag-filter.ts`，在「仓库搜索索引 → 索引内容」开放白名单目录（`includeFolders`）、通配符/后缀排除（`excludePatterns`，默认 `*.univer.md`/`*.excalidraw.md`/`*.canvas.md`）、标签排除（`excludeTags`，含子标签）+ Frontmatter `rag: false` 跳过、以及单篇大小上限（`maxFileSizeKB`，默认 200 KB，`0` 不限）。
   - 严格仅作用于索引流程，不影响对话工具读笔记；修改规则后同步索引或保存笔记自动剔除不再合规的旧分块。
