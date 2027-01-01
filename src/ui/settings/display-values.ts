@@ -19,6 +19,7 @@ import { DEFAULT_OPENAI_BASE_URL, isOpenAIHostedEndpoint } from '../../api/provi
 import { GEMINI_MODELS, getDefaultModelForRole, isModelEligibleForRole } from '../../models';
 import { FEATURE_GROUPS, FEATURE_MODEL_ROLE, type FeatureId } from '../../types/features';
 import type { ObsidianGeminiSettings } from '../../types/settings';
+import { resolveWebSearchEngine } from '../../services/web-search-backends';
 
 function sep(): string {
 	return t('settings.common.listSeparator');
@@ -172,6 +173,16 @@ export function featureRowDisplay(ctx: SettingsContext, f: FeatureId): string {
 	const { plugin } = ctx;
 	const status = featureStatus(plugin, f);
 	if (status === 'off') return t('settings.features.off');
+	if (f === 'webSearch') {
+		const engine = resolveWebSearchEngine(plugin.settings);
+		if (engine === 'tavily') {
+			const label = t('settings.features.webSearchShortTavily');
+			return status === 'unconfigured' ? `${label}${sep()}${t('settings.features.notConnected')}` : label;
+		}
+		if (engine === 'duckduckgo') {
+			return t('settings.features.webSearchShortDuckDuckGo');
+		}
+	}
 	if (status === 'unsupported') return t('settings.features.chooseProvider');
 	const route = featureRoute(plugin.settings, f);
 	const providerLabel = t(PROVIDER_SHORT_LABEL_KEY[route.provider as ModelProvider]);

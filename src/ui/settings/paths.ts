@@ -16,7 +16,7 @@
  */
 
 import { Notice } from 'obsidian';
-import type { ObsidianGeminiSettings } from '../../types/settings';
+import { DEFAULT_WEB_SEARCH_ENGINE, type ObsidianGeminiSettings } from '../../types/settings';
 import { normalizeStateFolderPath } from '../../utils/settings-migrations';
 import { featureRoute, rememberModel, recallModel } from '../../api/feature-routing';
 import { FEATURE_IDS, type FeatureId, type RoutedProvider } from '../../types/features';
@@ -27,6 +27,7 @@ import type { SettingWriter } from './writer-types';
 import { RAG_WRITERS } from './page-vault-index';
 import { TOOL_POLICY_WRITERS } from './page-tool-permissions';
 import { invalidateModelCount } from './model-count-cache';
+import { resolveWebSearchEngine, type WebSearchEngine } from '../../services/web-search-backends';
 
 /** Read a dotted path out of the settings object. `undefined` when any segment is missing. */
 /**
@@ -36,6 +37,7 @@ import { invalidateModelCount } from './model-count-cache';
  */
 const SETTING_READERS: Record<string, (settings: ObsidianGeminiSettings) => unknown> = {
 	'ragIndexing.excludeFolders': (settings) => settings.ragIndexing.excludeFolders.join('\n'),
+	webSearchEngine: (settings) => resolveWebSearchEngine(settings),
 };
 
 /** `readSettingPath` with `SETTING_READERS` applied first. */
@@ -86,6 +88,8 @@ const WRITABLE_SCALAR_PATHS: readonly string[] = [
 	'ollamaBaseUrl',
 	'openaiBaseUrl',
 	'opencodeBaseUrl',
+	'webSearchEngine',
+	'tavilyApiKeySecretName',
 ];
 
 /** Write a dotted path. Returns `false` for a path not on the allowlist. */
@@ -224,6 +228,29 @@ const writeCredentialField: SettingWriter = async (plugin, key, value) => {
 	return { needsUpdate: true };
 };
 
+/** Writing `webSearchEngine`: updates engine and keeps `features.webSearch.provider` aligned. */
+const writeWebSearchEngine: SettingWriter = async (plugin, _key, value) => {
+	const engine = value as WebSearchEngine;
+	if (![DEFAULT_WEB_SEARCH_ENGINE, 'tavily', 'duckduckgo', 'none'].includes(engine)) {
+		return { needsUpdate: false };
+	}
+	plugin.settings.webSearchEngine = engine;
+	if (engine === 'none') {
+		plugin.settings.features.webSearch = { provider: 'none', model: '' };
+	} else if (engine === DEFAULT_WEB_SEARCH_ENGINE) {
+		// eslint-disable-next-line no-restricted-syntax -- explicit user selection of Gemini as the web-search engine
+		const recalled = recallModel(plugin.settings, 'webSearch', 'gemini');
+		// eslint-disable-next-line no-restricted-syntax -- explicit user selection of Gemini as the web-search engine
+		const model = modelExistsForProvider(recalled, 'gemini') ? recalled : '';
+		// eslint-disable-next-line no-restricted-syntax -- explicit user selection of Gemini as the web-search engine
+		plugin.settings.features.webSearch = { provider: 'gemini', model };
+	} else {
+		// Non-Gemini search engines (Tavily / DuckDuckGo) do not route through Gemini.
+		plugin.settings.features.webSearch = { provider: 'none', model: '' };
+	}
+	return { needsUpdate: true };
+};
+
 /**
  * Paths whose write needs extra work beyond the plain assignment
  * `writeSettingPath` performs. Keys are exact paths or a pattern with a
@@ -235,6 +262,7 @@ const writeCredentialField: SettingWriter = async (plugin, key, value) => {
 export const SETTING_WRITERS: Record<string, SettingWriter> = {
 	'features.*.provider': writeFeatureProvider,
 	'features.*.model': writeFeatureModel,
+	webSearchEngine: writeWebSearchEngine,
 	defaultProvider: writeDefaultProvider,
 	historyFolder: writeHistoryFolder,
 	apiKeySecretName: writeCredentialField,

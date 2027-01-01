@@ -5,13 +5,21 @@
  * **assignment only happens here**, never on a provider card.
  */
 
-import type { SettingDefinitionItem, SettingDefinitionPage, SettingDefinitionRender, SettingGroupItem } from 'obsidian';
+import {
+	SecretComponent,
+	type SettingDefinitionItem,
+	type SettingDefinitionPage,
+	type SettingDefinitionRender,
+	type SettingGroupItem,
+} from 'obsidian';
 import { t, type TranslationKey } from '../../i18n';
 import type { SettingsContext } from './context';
 import { FEATURE_GROUPS, FEATURE_MODEL_ROLE, type FeatureId } from '../../types/features';
 import { featureRoute, localRagProviderOf } from '../../api/feature-routing';
 import { featureStatus } from '../../api/provider-status';
 import { PROVIDERS, providersSupporting } from '../../api/providers/registry';
+import { resolveWebSearchEngine } from '../../services/web-search-backends';
+import { DEFAULT_WEB_SEARCH_ENGINE } from '../../types/settings';
 import {
 	FEATURE_GROUP_LABEL_KEY,
 	FEATURE_LABEL_KEY,
@@ -81,6 +89,58 @@ function modelPickerRow(
  * model role) the model picker. Only caller is `featuresPage` below.
  */
 function featurePage(ctx: SettingsContext, f: FeatureId): SettingDefinitionPage {
+	if (f === 'webSearch') {
+		const { plugin, app } = ctx;
+		const items: SettingDefinitionItem[] = [
+			{
+				name: t('settings.features.webSearchEngine'),
+				control: {
+					type: 'dropdown',
+					key: 'webSearchEngine',
+					options: {
+						gemini: t('settings.features.webSearchEngineGemini'),
+						tavily: t('settings.features.webSearchEngineTavily'),
+						duckduckgo: t('settings.features.webSearchEngineDuckDuckGo'),
+						none: t('settings.features.off'),
+					},
+				},
+			},
+			modelPickerRow(ctx, 'webSearch', {
+				visible: () => resolveWebSearchEngine(plugin.settings) === DEFAULT_WEB_SEARCH_ENGINE,
+			}),
+			{
+				name: t('settings.features.tavilyApiKeyName'),
+				desc: t('settings.features.tavilyApiKeyDesc'),
+				visible: () => resolveWebSearchEngine(plugin.settings) === 'tavily',
+				render: (setting) => {
+					setting.components.push(
+						new SecretComponent(app, setting.controlEl)
+							.setValue(plugin.settings.tavilyApiKeySecretName ?? '')
+							.onChange(async (value) => {
+								plugin.settings.tavilyApiKeySecretName = value ?? '';
+								await plugin.saveSettings();
+								ctx.tab.update();
+							})
+					);
+				},
+			},
+			{
+				name: t('settings.features.duckDuckGoInfoName'),
+				desc: t('settings.features.duckDuckGoInfoDesc'),
+				visible: () => resolveWebSearchEngine(plugin.settings) === 'duckduckgo',
+			},
+		];
+
+		return {
+			type: 'page',
+			name: t(FEATURE_LABEL_KEY[f]),
+			displayValue: () => featureRowDisplay(ctx, f),
+			status: () =>
+				featureStatus(ctx.plugin, f) === 'ok' || featureStatus(ctx.plugin, f) === 'off' ? null : 'warning',
+			items,
+		};
+	}
+
 	const items: SettingDefinitionItem[] = [
 		{
 			name: t('settings.features.provider'),

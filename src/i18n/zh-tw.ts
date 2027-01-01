@@ -1030,6 +1030,18 @@ export const zhTW: Partial<Record<TranslationKey, string>> = {
 	'settings.features.ragLocalOnly': '僅本機全文檢索（BM25，無需 API）',
 	'settings.features.ragBm25Summary': 'BM25 本機全文檢索',
 	'settings.features.ragHybridSummary': '{model}（混合索引）',
+	'settings.features.webSearchEngine': '搜尋引擎',
+	'settings.features.webSearchEngineGemini': 'Google Gemini（雲端）',
+	'settings.features.webSearchEngineTavily': 'Tavily（需 API 金鑰）',
+	'settings.features.webSearchEngineDuckDuckGo': 'DuckDuckGo（免費，免金鑰）',
+	'settings.features.webSearchShortTavily': 'Tavily',
+	'settings.features.webSearchShortDuckDuckGo': 'DuckDuckGo',
+	'settings.features.tavilyApiKeyName': 'Tavily API 金鑰',
+	'settings.features.tavilyApiKeyDesc':
+		'儲存在 Obsidian 的機密儲存中，而非此 vault 的資料中。tavily.com 提供每月 1,000 次免費搜尋；網頁抓取走本機直連，不消耗 Gemini 額度。',
+	'settings.features.duckDuckGoInfoName': '免金鑰搜尋與本機網頁抓取',
+	'settings.features.duckDuckGoInfoDesc':
+		'透過 DuckDuckGo HTML 即時聯網搜尋，並在本機抓取網頁轉為 Markdown，完全不依賴 Gemini。若偶遇限流可切換至 Tavily。',
 	'settings.rag.localPrivacyNotice':
 		'BM25 模式完全在本機建立索引，零網路請求；混合模式會將筆記片段傳送到您設定的向量嵌入端點。',
 	'settings.rag.localEnableDesc':

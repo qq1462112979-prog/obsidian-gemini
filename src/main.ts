@@ -56,6 +56,9 @@ import { t } from './i18n';
 import { apiKeySecretNameFor } from './api/provider-credentials';
 import { DEFAULT_OPENAI_BASE_URL } from './api/providers/openai/config';
 import { DEFAULT_OPENCODE_BASE_URL } from './api/providers/opencode/config';
+import { DEFAULT_WEB_SEARCH_ENGINE } from './types/settings';
+import { resolveWebSearchEngine } from './services/web-search-backends';
+import type { WebSearchEngine } from './services/web-search-backends';
 
 // Settings interfaces live in a leaf module so the rest of the codebase can
 // reference them without importing this hub file (see #1155).
@@ -101,6 +104,8 @@ const DEFAULT_SETTINGS: ObsidianGeminiSettings = {
 	openrouterApiKeySecretName: '',
 	opencodeBaseUrl: DEFAULT_OPENCODE_BASE_URL,
 	opencodeApiKeySecretName: '',
+	webSearchEngine: DEFAULT_WEB_SEARCH_ENGINE,
+	tavilyApiKeySecretName: '',
 	summaryFrontmatterKey: 'summary',
 	userName: 'User',
 	chatHistory: false,
@@ -190,6 +195,13 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 		return this.app.secretStorage.getSecret(secretName) ?? '';
 	}
 
+	/** The configured Tavily Search API key, mirroring `apiKey` above. */
+	get tavilyApiKey(): string {
+		const secretName = this.settings?.tavilyApiKeySecretName;
+		if (!secretName) return '';
+		return this.app.secretStorage.getSecret(secretName) ?? '';
+	}
+
 	/**
 	 * The open agent view, looked up from the workspace on each read rather than
 	 * held on the plugin (Obsidian's guidance: plugins must not keep references to
@@ -254,6 +266,8 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 	private previousOpenrouterApiKey: string = '';
 	private previousOpencodeApiKey: string = '';
 	private previousOllamaApiKey: string = '';
+	private previousTavilyApiKey: string = '';
+	private previousWebSearchEngine: WebSearchEngine = DEFAULT_WEB_SEARCH_ENGINE;
 	private previousRagEnabled: boolean = false;
 	/** Last RAG provider+embedding model, compared so RAG model changes re-init the index service. */
 	private previousRagRoute: string = '';
@@ -482,6 +496,8 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 		this.previousOpenrouterApiKey = this.openrouterApiKey;
 		this.previousOpencodeApiKey = this.opencodeApiKey;
 		this.previousOllamaApiKey = this.ollamaApiKey;
+		this.previousTavilyApiKey = this.tavilyApiKey;
+		this.previousWebSearchEngine = resolveWebSearchEngine(this.settings);
 		this.previousRagEnabled = this.settings.ragIndexing.enabled;
 		this.previousRagRoute = this.ragRouteKey();
 		this.previousRoutingKey = routingKey(this.settings);
@@ -777,11 +793,15 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 				this.previousAnthropicApiKey !== this.anthropicApiKey ||
 				this.previousOpenrouterApiKey !== this.openrouterApiKey ||
 				this.previousOpencodeApiKey !== this.opencodeApiKey ||
-				this.previousOllamaApiKey !== this.ollamaApiKey);
+				this.previousOllamaApiKey !== this.ollamaApiKey ||
+				this.previousTavilyApiKey !== this.tavilyApiKey);
 		// Any change to *which provider serves which use case* re-inits: tool
 		// registration, RAG, and image generation are all keyed off the resolved
 		// providers, not just the primary.
-		const providerChanged = this.isGeminiInitialized && this.previousRoutingKey !== routingKey(this.settings);
+		const providerChanged =
+			this.isGeminiInitialized &&
+			(this.previousRoutingKey !== routingKey(this.settings) ||
+				this.previousWebSearchEngine !== resolveWebSearchEngine(this.settings));
 		// A base URL only matters when its provider is used somewhere — an Ollama
 		// URL edit is a no-op for an all-Gemini install and vice versa.
 		const ollamaUrlChanged =

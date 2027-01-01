@@ -4,11 +4,12 @@ import { ToolClassification } from '../types/tool-policy';
 import { runGroundingTool } from './grounding-tool-runner';
 import { featureModel } from '../api/feature-routing';
 import { resolveGenerateContentModel } from '../models';
+import { resolveWebSearchEngine, searchWithDuckDuckGo, searchWithTavily } from '../services/web-search-backends';
+import { getRawErrorMessage } from '../utils/error-utils';
 
 /**
- * Google Search tool that uses a separate model instance with search grounding.
- * The shared execute pipeline lives in {@link runGroundingTool}; this class only
- * holds the Search-specific metadata and grounding configuration.
+ * Web Search tool. Routes to Gemini Search Grounding (default), Tavily Search API,
+ * or DuckDuckGo HTML based on `settings.webSearchEngine`.
  */
 export class GoogleSearchTool implements Tool {
 	name = 'google_search';
@@ -39,9 +40,43 @@ export class GoogleSearchTool implements Tool {
 	}
 
 	async execute(params: { query: string }, context: ToolExecutionContext): Promise<ToolResult> {
-		return runGroundingTool(context.plugin, {
+		const plugin = context.plugin;
+		const engine = resolveWebSearchEngine(plugin.settings);
+
+		if (engine === 'none') {
+			return {
+				success: false,
+				error: 'Web search is disabled in settings.',
+			};
+		}
+
+		if (engine === 'tavily') {
+			try {
+				const data = await searchWithTavily(params.query, plugin.tavilyApiKey);
+				return { success: true, data };
+			} catch (error) {
+				return {
+					success: false,
+					error: `Tavily search failed: ${getRawErrorMessage(error)}`,
+				};
+			}
+		}
+
+		if (engine === 'duckduckgo') {
+			try {
+				const data = await searchWithDuckDuckGo(params.query);
+				return { success: true, data };
+			} catch (error) {
+				return {
+					success: false,
+					error: `DuckDuckGo search failed: ${getRawErrorMessage(error)}`,
+				};
+			}
+		}
+
+		return runGroundingTool(plugin, {
 			query: params.query,
-			model: resolveGenerateContentModel(featureModel(context.plugin.settings, 'webSearch')),
+			model: resolveGenerateContentModel(featureModel(plugin.settings, 'webSearch')),
 			groundingTool: { googleSearch: {} },
 			// Web-search evidence lives on `chunk.web`. `snippet` isn't in the SDK's
 			// GroundingChunkWeb type but the API returns it, so read it via a narrow cast.

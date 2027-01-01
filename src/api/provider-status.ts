@@ -19,6 +19,7 @@ import { featureRoute, localRagProviderOf } from './feature-routing';
 import type { FeatureId } from '../types/features';
 import { DEFAULT_OPENAI_BASE_URL, isOpenAIHostedEndpoint } from './providers/openai/config';
 import { DEFAULT_OLLAMA_BASE_URL, missingOllamaCloudKey } from './providers/ollama/config';
+import { resolveWebSearchEngine } from '../services/web-search-backends';
 
 export type ProviderConnection = 'connected' | 'needs-key' | 'unreachable' | 'unknown';
 export type FeatureStatus = 'ok' | 'off' | 'unsupported' | 'unconfigured';
@@ -120,6 +121,12 @@ export function providerBoundAvailable(plugin: ObsidianGemini, capability: Provi
  * (`LifecycleService`, `ToolRegistrar`).
  */
 export function featureStatus(plugin: ObsidianGemini, f: FeatureId): FeatureStatus {
+	if (f === 'webSearch') {
+		const engine = resolveWebSearchEngine(plugin.settings);
+		if (engine === 'none') return 'off';
+		if (engine === 'duckduckgo') return 'ok';
+		if (engine === 'tavily') return plugin.tavilyApiKey ? 'ok' : 'unconfigured';
+	}
 	const route = featureRoute(plugin.settings, f);
 	if (route.provider === 'none') return 'off';
 	if (!providerSupports(route.provider, f)) return 'unsupported';

@@ -81,6 +81,18 @@ export const zh: Partial<Record<TranslationKey, string>> = {
 	'settings.features.ragLocalOnly': '仅本地全文检索（BM25，无需 API）',
 	'settings.features.ragBm25Summary': 'BM25 本地全文检索',
 	'settings.features.ragHybridSummary': '{model}（混合索引）',
+	'settings.features.webSearchEngine': '搜索引擎',
+	'settings.features.webSearchEngineGemini': 'Google Gemini（云端）',
+	'settings.features.webSearchEngineTavily': 'Tavily（需 API 密钥）',
+	'settings.features.webSearchEngineDuckDuckGo': 'DuckDuckGo（免费，免密钥）',
+	'settings.features.webSearchShortTavily': 'Tavily',
+	'settings.features.webSearchShortDuckDuckGo': 'DuckDuckGo',
+	'settings.features.tavilyApiKeyName': 'Tavily API 密钥',
+	'settings.features.tavilyApiKeyDesc':
+		'保存在 Obsidian 的机密存储中，而非此 vault 的数据中。tavily.com 提供每月 1,000 次免费搜索；网页抓取走本地直连，不消耗 Gemini 额度。',
+	'settings.features.duckDuckGoInfoName': '免密钥搜索与本地网页抓取',
+	'settings.features.duckDuckGoInfoDesc':
+		'通过 DuckDuckGo HTML 实时联网搜索，并在本地抓取网页转为 Markdown，完全不依赖 Gemini。若偶遇限流可切换至 Tavily。',
 	'settings.features.label.chat': '聊天与智能体',
 	'settings.features.label.summary': '摘要',
 	'settings.features.label.completions': '补全',

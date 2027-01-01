@@ -11,6 +11,8 @@ import { resolveGenerateContentModel } from '../models';
 import { featureModel } from '../api/feature-routing';
 import { getRawErrorMessageOr } from '../utils/error-utils';
 import { collectResponseText } from '../api/providers/gemini/response-text';
+import { resolveWebSearchEngine } from '../services/web-search-backends';
+import { DEFAULT_WEB_SEARCH_ENGINE } from '../types/settings';
 
 /**
  * Web fetch tool using Google's URL Context feature
@@ -57,6 +59,35 @@ export class WebFetchTool implements Tool {
 
 	async execute(params: { url: string; query: string }, context: ToolExecutionContext): Promise<ToolResult> {
 		const plugin = context.plugin;
+		const engine = resolveWebSearchEngine(plugin.settings);
+
+		if (engine === 'none') {
+			return {
+				success: false,
+				error: 'Web search and URL fetch are disabled in settings.',
+			};
+		}
+
+		// Non-Gemini search engines (Tavily / DuckDuckGo) bypass Gemini URL Context
+		// completely and return locally fetched, Turndown-cleaned Markdown straight
+		// to the active agent (zero Gemini API calls, zero 429 quota failures).
+		if (engine !== DEFAULT_WEB_SEARCH_ENGINE) {
+			try {
+				const urlObj = new URL(params.url);
+				if (!['http:', 'https:'].includes(urlObj.protocol)) {
+					return {
+						success: false,
+						error: 'Only HTTP and HTTPS URLs are supported',
+					};
+				}
+			} catch {
+				return {
+					success: false,
+					error: `Invalid URL format: ${params.url}`,
+				};
+			}
+			return await this.directFetchMarkdown(params, plugin);
+		}
 
 		if (!plugin.apiKey) {
 			return {
@@ -203,48 +234,73 @@ export class WebFetchTool implements Tool {
 	}
 
 	/**
+	 * Direct HTTP fetch + Turndown Markdown extraction without calling Gemini.
+	 * Used when `webSearchEngine` is set to a non-Gemini backend (Tavily / DuckDuckGo).
+	 */
+	private async directFetchMarkdown(
+		params: { url: string; query: string },
+		plugin: ObsidianGemini
+	): Promise<ToolResult> {
+		try {
+			const { title, content } = await this.fetchAndConvertPage(params.url, 15000);
+			return {
+				success: true,
+				data: {
+					url: params.url,
+					query: params.query,
+					title,
+					content,
+					directFetch: true,
+					fetchedAt: new Date().toISOString(),
+				},
+			};
+		} catch (error) {
+			plugin.logger.error('Direct web fetch error:', error);
+			return {
+				success: false,
+				error: `Direct fetch failed: ${getRawErrorMessageOr(error, 'Unknown error')}`,
+			};
+		}
+	}
+
+	/** Fetch a URL via Obsidian's `requestUrlWithRetry` and convert HTML to clean Markdown. */
+	private async fetchAndConvertPage(url: string, maxChars: number): Promise<{ title: string; content: string }> {
+		const response = await requestUrlWithRetry({
+			url,
+			method: 'GET',
+			headers: {
+				'User-Agent': 'Mozilla/5.0 (compatible; ObsidianGemini/1.0)',
+			},
+		});
+
+		if (response.status !== 200) {
+			throw new Error(`HTTP ${response.status}: ${response.text || 'Failed to fetch URL'}`);
+		}
+
+		const rawHtml = response.text;
+		const titleMatch = rawHtml.match(/<title[^>]*>([^<]+)<\/title>/i);
+		const title = titleMatch ? decodeHtmlEntities(titleMatch[1].trim()) : url;
+
+		const turndownService = new TurndownService({
+			headingStyle: 'atx',
+			codeBlockStyle: 'fenced',
+		});
+		turndownService.remove(['script', 'style', 'nav', 'footer', 'noscript']);
+
+		let content = turndownService.turndown(rawHtml);
+		if (content.length > maxChars) {
+			content = content.substring(0, maxChars) + '\n\n[Content truncated...]';
+		}
+
+		return { title, content };
+	}
+
+	/**
 	 * Fallback method using direct HTTP fetch
 	 */
 	private async fallbackFetch(params: { url: string; query: string }, plugin: ObsidianGemini): Promise<ToolResult> {
 		try {
-			// Fetch the URL content directly with retry logic for transient errors
-			const response = await requestUrlWithRetry({
-				url: params.url,
-				method: 'GET',
-				headers: {
-					'User-Agent': 'Mozilla/5.0 (compatible; ObsidianGemini/1.0)',
-				},
-			});
-
-			if (response.status !== 200) {
-				return {
-					success: false,
-					error: `HTTP ${response.status}: ${response.text || 'Failed to fetch URL'}`,
-				};
-			}
-
-			// Convert HTML to Markdown using turndown for safe, structured extraction
-			const rawHtml = response.text;
-
-			// Extract title before conversion
-			const titleMatch = rawHtml.match(/<title[^>]*>([^<]+)<\/title>/i);
-			const title = titleMatch ? decodeHtmlEntities(titleMatch[1].trim()) : params.url;
-
-			// Configure turndown to strip scripts and styles, convert to clean Markdown
-			const turndownService = new TurndownService({
-				headingStyle: 'atx',
-				codeBlockStyle: 'fenced',
-			});
-
-			// Remove script, style, nav, and footer elements entirely
-			turndownService.remove(['script', 'style', 'nav', 'footer', 'noscript']);
-
-			let content = turndownService.turndown(rawHtml);
-
-			// Truncate if too long
-			if (content.length > 10000) {
-				content = content.substring(0, 10000) + '\n\n[Content truncated...]';
-			}
+			const { title, content } = await this.fetchAndConvertPage(params.url, 10000);
 
 			// Now use Gemini to analyze the content (generateContent path — an
 			// interactions-only model falls back to the bundled default).

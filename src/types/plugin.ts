@@ -32,6 +32,8 @@ export interface ObsidianGemini extends Plugin {
 	readonly opencodeApiKey: string;
 	/** Resolved Ollama API key ('' when not configured; a local daemon needs none). */
 	readonly ollamaApiKey: string;
+	/** Resolved Tavily Search API key ('' when not configured). */
+	readonly tavilyApiKey: string;
 
 	isGeminiInitialized: boolean;
 

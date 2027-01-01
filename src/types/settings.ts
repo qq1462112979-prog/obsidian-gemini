@@ -3,6 +3,9 @@ import type { FeatureRoutes, ProviderModelMemory } from './features';
 import type { ToolPolicySettings } from './tool-policy';
 import type { MCPServerConfig } from '../mcp/types';
 
+export type WebSearchEngine = 'gemini' | 'tavily' | 'duckduckgo' | 'none';
+export const DEFAULT_WEB_SEARCH_ENGINE: WebSearchEngine = 'gemini';
+
 export interface RagIndexingSettings {
 	enabled: boolean;
 	fileSearchStoreName: string | null;
@@ -60,6 +63,10 @@ export interface ObsidianGeminiSettings {
 	opencodeBaseUrl: string;
 	/** SecretStorage key holding the OpenCode API key, mirroring `apiKeySecretName`. */
 	opencodeApiKeySecretName: string;
+	/** Search backend for web search & URL fetch (`gemini`, `tavily`, `duckduckgo`, or `none`). */
+	webSearchEngine: WebSearchEngine;
+	/** SecretStorage key holding the Tavily Search API key when `webSearchEngine === 'tavily'`. */
+	tavilyApiKeySecretName: string;
 	/**
 	 * Persisted last-known model lists for non-Gemini providers, keyed by
 	 * provider id. `endpoint` is a non-secret fingerprint of the base URL and

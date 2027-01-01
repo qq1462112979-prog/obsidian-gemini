@@ -357,6 +357,48 @@ export const en = {
 		context:
 			'Displayed value for the Vault search index feature when local hybrid search is active. {model} is the chosen embedding model id.',
 	},
+	'settings.features.webSearchEngine': {
+		message: 'Search engine',
+		context: 'Setting name on the Web search feature sub-page selecting which web search backend to use.',
+	},
+	'settings.features.webSearchEngineGemini': {
+		message: 'Google Gemini (cloud)',
+		context: 'Dropdown option selecting Google Gemini Search Grounding + URL Context for Web search.',
+	},
+	'settings.features.webSearchEngineTavily': {
+		message: 'Tavily (API key)',
+		context: 'Dropdown option selecting Tavily Search API + direct local page fetch for Web search.',
+	},
+	'settings.features.webSearchEngineDuckDuckGo': {
+		message: 'DuckDuckGo (free, no API key)',
+		context: 'Dropdown option selecting free keyless DuckDuckGo HTML search + direct local page fetch for Web search.',
+	},
+	'settings.features.webSearchShortTavily': {
+		message: 'Tavily',
+		context: 'Short summary label shown on the Web search row when Tavily is the active search engine.',
+	},
+	'settings.features.webSearchShortDuckDuckGo': {
+		message: 'DuckDuckGo',
+		context: 'Short summary label shown on the Web search row when DuckDuckGo is the active search engine.',
+	},
+	'settings.features.tavilyApiKeyName': {
+		message: 'Tavily API key',
+		context: 'Setting label for selecting the Tavily API key secret on the Web search sub-page.',
+	},
+	'settings.features.tavilyApiKeyDesc': {
+		message:
+			"Saved in Obsidian's secret storage, not this vault's data. Free tier includes 1,000 searches/month at tavily.com; page fetch runs locally without Gemini.",
+		context: 'Description under the Tavily API key secret picker on the Web search sub-page.',
+	},
+	'settings.features.duckDuckGoInfoName': {
+		message: 'Direct search & page fetch',
+		context: 'Informational row title shown when DuckDuckGo is selected as the Web search engine.',
+	},
+	'settings.features.duckDuckGoInfoDesc': {
+		message:
+			'Searches live via DuckDuckGo HTML and fetches web pages locally as Markdown without Gemini. Occasional anti-bot rate limits may occur; switch to Tavily for higher reliability.',
+		context: 'Informational description shown when DuckDuckGo is selected as the Web search engine.',
+	},
 	'settings.features.label.chat': {
 		message: 'Chat and agent',
 		context: 'Feature row label on the Features settings page for the chat/agent conversation feature.',
