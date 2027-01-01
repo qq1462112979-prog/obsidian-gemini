@@ -20,6 +20,7 @@ import { getLegacyEntryTextTruthy } from '../utils/history-normalize';
 import { contextWindowForModel, findModelProvider, resolveGenerateContentModel } from '../models';
 import { featureProvider, isProviderActive } from '../api/feature-routing';
 import { getCapabilities } from '../api/providers/registry';
+import { inferKnownFamilyContextWindow } from '../utils/model-context-window';
 
 import contextSummaryPromptContent from '../../prompts/contextSummaryPrompt.hbs';
 
@@ -39,6 +40,16 @@ const DEFAULT_CHARS_PER_TOKEN = 4;
 
 /** Weight given to each new observation when blending the calibrated ratio (EMA). */
 const RATIO_CALIBRATION_WEIGHT = 0.5;
+
+/**
+ * Physical safety bounds for calibrated chars-per-token ratios.
+ * Pure CJK text is ~1.2–1.8 chars/token and English prose/code is ~3.5–4.5.
+ * Clamping prevents a single skewed turn (e.g. heavy system prompt or tool
+ * schema overhead) from poisoning the ratio down to ~0.1 and triggering
+ * runaway premature compaction storms.
+ */
+const MIN_CALIBRATED_CHARS_PER_TOKEN = 1.0;
+const MAX_CALIBRATED_CHARS_PER_TOKEN = 6.0;
 
 /** Minimum number of recent turns to preserve during compaction */
 const MIN_RECENT_TURNS_TO_KEEP = 6;
@@ -221,12 +232,24 @@ export class ContextManager {
 		if (!charLength || !promptTokenCount) return;
 		this.pendingEstimateCharLength.delete(modelName);
 
-		const observedRatio = charLength / promptTokenCount;
+		const rawObservedRatio = charLength / promptTokenCount;
+		const observedRatio = Math.min(
+			MAX_CALIBRATED_CHARS_PER_TOKEN,
+			Math.max(MIN_CALIBRATED_CHARS_PER_TOKEN, rawObservedRatio)
+		);
 		const previousRatio = this.estimatedCharsPerToken.get(modelName) ?? DEFAULT_CHARS_PER_TOKEN;
-		const calibratedRatio = previousRatio * (1 - RATIO_CALIBRATION_WEIGHT) + observedRatio * RATIO_CALIBRATION_WEIGHT;
+		const blendedRatio = previousRatio * (1 - RATIO_CALIBRATION_WEIGHT) + observedRatio * RATIO_CALIBRATION_WEIGHT;
+		const calibratedRatio = Math.min(
+			MAX_CALIBRATED_CHARS_PER_TOKEN,
+			Math.max(MIN_CALIBRATED_CHARS_PER_TOKEN, blendedRatio)
+		);
 		this.estimatedCharsPerToken.set(modelName, calibratedRatio);
+		const clampNote =
+			rawObservedRatio !== observedRatio
+				? ` (clamped observed ${rawObservedRatio.toFixed(2)} -> ${observedRatio.toFixed(2)})`
+				: '';
 		this.logger.debug(
-			`[ContextManager] Calibrated estimated chars/token for ${modelName}: ${previousRatio.toFixed(2)} -> ${calibratedRatio.toFixed(2)}`
+			`[ContextManager] Calibrated estimated chars/token for ${modelName}: ${previousRatio.toFixed(2)} -> ${calibratedRatio.toFixed(2)}${clampNote}`
 		);
 	}
 
@@ -272,10 +295,7 @@ export class ContextManager {
 		this.acceptNextLowerUpdate = true;
 		this.promptIsRevisedEstimate = true;
 		if (!this.hasNativeTokenCount(modelName)) {
-			this.pendingEstimateCharLength.set(
-				modelName,
-				JSON.stringify(this.sanitizeContentsForTokenCount(history) ?? []).length
-			);
+			this.pendingEstimateCharLength.set(modelName, this.measureContentsCharLength(history));
 		}
 		this.logger.log(
 			`[ContextManager] Revised cached usage after a history rewrite: ${this.formatUsageForLog(this.lastUsageMetadata)}`
@@ -313,11 +333,19 @@ export class ContextManager {
 	 * 922k, so trusting the floor would compact at ~14% of real capacity.
 	 */
 	private async getInputTokenLimit(modelName: string): Promise<number> {
+		const override = this.plugin.settings?.contextWindowOverride;
+		if (typeof override === 'number' && Number.isFinite(override) && override >= 4_096) {
+			return Math.floor(override);
+		}
 		const provider = this.providerForContextModel(modelName);
 		const capabilities = getCapabilities(provider);
 		// eslint-disable-next-line no-restricted-syntax -- char-per-token calibration and tool-policy checks keyed to the provider implementation
 		if (provider !== 'ollama' || !modelName) {
-			return contextWindowForModel(modelName) ?? capabilities.defaultInputTokenLimit;
+			return (
+				contextWindowForModel(modelName) ??
+				inferKnownFamilyContextWindow(modelName) ??
+				capabilities.defaultInputTokenLimit
+			);
 		}
 		return (await this.getOllamaInputTokenLimit(modelName)) ?? capabilities.defaultInputTokenLimit;
 	}
@@ -395,11 +423,52 @@ export class ContextManager {
 	 * Records the char length used so the next updateUsageMetadata() call for
 	 * this model can calibrate against it.
 	 */
+	/**
+	 * Measure the untruncated character length of conversation contents for
+	 * estimate-based providers. Unlike `sanitizeContentsForTokenCount` (which
+	 * trims tool payloads to 500/1,000 chars for Gemini's countTokens API),
+	 * this preserves full `functionCall` and `functionResponse` payloads so
+	 * large tool outputs do not under-count chars and poison `chars/token`
+	 * calibration, while still collapsing binary `inlineData` base64 blobs.
+	 */
+	private measureContentsCharLength(contents: Content[]): number {
+		const normalized: Content[] = [];
+		for (const entry of contents ?? []) {
+			if (!entry.parts || !Array.isArray(entry.parts)) {
+				const legacyText = getLegacyEntryTextTruthy(entry);
+				if (legacyText) {
+					normalized.push({ role: entry.role || 'user', parts: [{ text: legacyText }] });
+				}
+				continue;
+			}
+			const parts: Part[] = [];
+			for (const part of entry.parts) {
+				if (part.text) {
+					parts.push({ text: part.text });
+				} else if (part.functionCall) {
+					parts.push({
+						text: `[Tool call: ${part.functionCall.name}(${JSON.stringify(part.functionCall.args || {})})]`,
+					});
+				} else if (part.functionResponse) {
+					parts.push({
+						text: `[Tool result from ${part.functionResponse.name}: ${JSON.stringify(part.functionResponse.response || {})}]`,
+					});
+				} else if (part.inlineData) {
+					parts.push({ text: `[Inline attachment: ${part.inlineData.mimeType || 'unknown'}]` });
+				}
+			}
+			if (parts.length > 0) {
+				normalized.push({ role: entry.role, parts });
+			}
+		}
+		return JSON.stringify(normalized).length;
+	}
+
 	private estimateTokensFromContents(modelName: string, contents: Content[]): number {
-		const json = JSON.stringify(contents ?? []);
+		const charLength = this.measureContentsCharLength(contents);
 		const charsPerToken = this.estimatedCharsPerToken.get(modelName) ?? DEFAULT_CHARS_PER_TOKEN;
-		this.pendingEstimateCharLength.set(modelName, json.length);
-		return Math.ceil(json.length / charsPerToken);
+		this.pendingEstimateCharLength.set(modelName, charLength);
+		return Math.ceil(charLength / charsPerToken);
 	}
 
 	/**
@@ -458,14 +527,14 @@ export class ContextManager {
 	 * configuration counts each model the right way.
 	 */
 	async countTokens(modelName: string, contents: Content[]): Promise<number> {
-		// Sanitize contents to only include text-compatible parts
-		const sanitizedContents = this.sanitizeContentsForTokenCount(contents);
-
 		if (!this.hasNativeTokenCount(modelName) || !this.ai) {
-			const estimate = this.estimateTokensFromContents(modelName, sanitizedContents);
+			const estimate = this.estimateTokensFromContents(modelName, contents);
 			this.logger.log(`[ContextManager] countTokens (estimate): ${estimate}`);
 			return estimate;
 		}
+
+		// Sanitize contents to only include text-compatible parts for Gemini's countTokens API
+		const sanitizedContents = this.sanitizeContentsForTokenCount(contents);
 
 		try {
 			const response = await executeWithRetry(
@@ -531,7 +600,7 @@ export class ContextManager {
 		// calibrateEstimatedRatio() has something to calibrate against on ordinary
 		// turns too. The returned estimate itself isn't needed here.
 		if (!this.hasNativeTokenCount(modelName)) {
-			this.estimateTokensFromContents(modelName, this.sanitizeContentsForTokenCount(conversationHistory));
+			this.estimateTokensFromContents(modelName, conversationHistory);
 		}
 
 		// Short-circuit for very short conversations

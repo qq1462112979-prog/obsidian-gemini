@@ -139,6 +139,27 @@ describe('Skill Tools', () => {
 			expect(tool.getProgressDescription({ name: 'code-review' })).toContain('code-review');
 			expect(tool.getProgressDescription({ name: 'code-review', resource_path: 'ref.md' })).toContain('ref.md');
 		});
+
+		it('should truncate oversized resource files and support start_line/end_line paging', async () => {
+			const bigLog = Array.from({ length: 1_500 }, (_, i) => `Log ${i + 1}: ${'z'.repeat(40)}`).join('\n');
+			mockSkillManager.readSkillResource.mockResolvedValue(bigLog);
+
+			const truncatedRes = await tool.execute({ name: 'diag', resource_path: 'debug.log' }, mockContext);
+			expect(truncatedRes.success).toBe(true);
+			expect((truncatedRes.data as any).truncated).toBe(true);
+			expect((truncatedRes.data as any).content.length).toBeLessThanOrEqual(40_000);
+			expect((truncatedRes.data as any).truncationNotice).toContain('start_line');
+
+			const pagedRes = await tool.execute(
+				{ name: 'diag', resource_path: 'debug.log', start_line: 5, end_line: 6 },
+				mockContext
+			);
+			expect(pagedRes.success).toBe(true);
+			expect((pagedRes.data as any).truncated).toBe(false);
+			expect((pagedRes.data as any).returnedLines).toEqual({ start: 5, end: 6 });
+			expect((pagedRes.data as any).content).toContain('Log 5:');
+			expect((pagedRes.data as any).content).toContain('Log 6:');
+		});
 	});
 
 	describe('CreateSkillTool', () => {

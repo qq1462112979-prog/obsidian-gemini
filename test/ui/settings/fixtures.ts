@@ -53,6 +53,7 @@ function buildSettings(overrides: Partial<ObsidianGeminiSettings> = {}): Obsidia
 		},
 		mcpServers: [],
 		contextCompactionThreshold: 20,
+		contextWindowOverride: 0,
 		showTokenUsage: false,
 		alwaysShowDiffView: false,
 		logToolExecution: true,

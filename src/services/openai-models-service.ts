@@ -3,6 +3,7 @@ import type { ObsidianGemini } from '../types/plugin';
 import { GeminiModel, ModelRole } from '../models';
 import { DEFAULT_OPENAI_BASE_URL, isOpenAIHostedEndpoint } from '../api/providers/openai/config';
 import { CachedModelCatalog, joinBaseUrl, type CatalogEndpoint } from './remote-model-catalog';
+import { resolveCatalogContextWindow } from '../utils/model-context-window';
 import { withTimeout } from '../utils/timeout';
 
 interface OpenAIModelMetadata {
@@ -99,6 +100,7 @@ const UNKNOWN_MODEL_DEFAULTS: OpenAIModelMetadata = {
 
 interface OpenAIModelListEntry {
 	id: string;
+	[key: string]: unknown;
 }
 
 interface OpenAIModelListResponse {
@@ -241,18 +243,21 @@ export class OpenAIModelsService {
 		const restrictToSupported = isOpenAIHostedEndpoint(baseUrl);
 		return data.data
 			.filter((m) => !restrictToSupported || SUPPORTED_OPENAI_HOSTED_MODELS.has(m.id))
-			.map((m) => this.toGeminiModel(m.id));
+			.map((m) => this.toGeminiModel(m));
 	}
 
-	private toGeminiModel(id: string): GeminiModel {
-		const meta = KNOWN_OPENAI_MODELS[id] ?? UNKNOWN_MODEL_DEFAULTS;
+	private toGeminiModel(entry: OpenAIModelListEntry): GeminiModel {
+		const id = entry.id;
+		const known = KNOWN_OPENAI_MODELS[id];
+		const meta = known ?? UNKNOWN_MODEL_DEFAULTS;
+		const contextWindow = resolveCatalogContextWindow(entry, known?.contextWindow) ?? meta.contextWindow;
 		return {
 			value: id,
 			label: id,
 			// eslint-disable-next-line no-restricted-syntax -- data tag stamping the provider onto models this service discovered
 			provider: 'openai',
 			supportsVision: meta.supportsVision,
-			...(meta.contextWindow !== undefined && { contextWindow: meta.contextWindow }),
+			...(contextWindow !== undefined && { contextWindow }),
 			...(meta.supportsImageGeneration && { supportsImageGeneration: true }),
 			...(meta.capabilitiesUnknown && { capabilitiesUnknown: true }),
 			...(meta.defaultForRoles && { defaultForRoles: [...meta.defaultForRoles] }),

@@ -901,6 +901,11 @@ export const zh: Partial<Record<TranslationKey, string>> = {
 	'error.http.genericWithCodeNoDetail': 'HTTP 错误 {statusCode}：发生意外错误。',
 	'settings.advanced.compactionThresholdName': '上下文压缩阈值',
 	'settings.advanced.compactionThresholdDesc': '当上下文窗口占用达到此百分比时，将对较早的对话轮次进行总结。',
+	'settings.advanced.contextWindowOverrideName': '自定义上下文窗口（Tokens）',
+	'settings.advanced.contextWindowOverrideDesc':
+		'手动覆盖当前模型的输入上下文上限（如 256000）。留空或填 0 表示按模型目录自动识别。',
+	'settings.advanced.contextWindowOverridePlaceholder': '自动识别（如 256000）',
+	'settings.advanced.contextWindowOverrideError': '请留空或填 0（自动），或输入 4,096 至 10,000,000 之间的整数。',
 	'settings.advanced.stopOnToolErrorName': '工具执行失败时停止智能体',
 	'settings.advanced.stopOnToolErrorDesc': '关闭时，工具调用失败后智能体将继续运行，而不是结束该轮对话。',
 	'settings.advanced.summaryFrontmatterKeyName': '摘要 Frontmatter 键名',

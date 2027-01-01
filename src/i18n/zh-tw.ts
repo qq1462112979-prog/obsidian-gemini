@@ -886,6 +886,11 @@ export const zhTW: Partial<Record<TranslationKey, string>> = {
 	'error.http.genericWithCodeNoDetail': 'HTTP 錯誤 {statusCode}：發生非預期的錯誤。',
 	'settings.advanced.compactionThresholdName': '上下文壓縮閾值',
 	'settings.advanced.compactionThresholdDesc': '當上下文視窗達到此填滿百分比時，將會摘要較早的對話輪次。',
+	'settings.advanced.contextWindowOverrideName': '自訂上下文視窗（Tokens）',
+	'settings.advanced.contextWindowOverrideDesc':
+		'手動覆蓋目前模型的輸入上下文上限（例如 256000）。留空或填 0 表示依模型目錄自動識別。',
+	'settings.advanced.contextWindowOverridePlaceholder': '自動識別（例如 256000）',
+	'settings.advanced.contextWindowOverrideError': '請留空或填 0（自動），或輸入 4,096 至 10,000,000 之間的整數。',
 	'settings.advanced.stopOnToolErrorName': '工具失敗時停止 Agent',
 	'settings.advanced.stopOnToolErrorDesc': '關閉時，Agent 在工具呼叫失敗後會繼續執行，而非結束該輪對話。',
 	'settings.advanced.summaryFrontmatterKeyName': '摘要 frontmatter 鍵名',

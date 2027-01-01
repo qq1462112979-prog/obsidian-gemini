@@ -551,4 +551,28 @@ describe('ReadFileTool', () => {
 	it('should return generic progress description without path', () => {
 		expect(tool.getProgressDescription({ path: '' })).toBe('Reading file');
 	});
+
+	it('should truncate oversized text files and support startLine/endLine paging', async () => {
+		const bigLines = Array.from({ length: 1_500 }, (_, i) => `Line ${i + 1}: ${'x'.repeat(40)}`);
+		mockVault.getAbstractFileByPath.mockReturnValue(mockFile);
+		mockVault.read.mockResolvedValue(bigLines.join('\n'));
+
+		const fullResult = await tool.execute({ path: 'test.md' }, mockContext);
+		expect(fullResult.success).toBe(true);
+		const fullData = fullResult.data as any;
+		expect(fullData.truncated).toBe(true);
+		expect(fullData.content.length).toBeLessThanOrEqual(40_000);
+		expect(fullData.totalLines).toBe(1_500);
+		expect(fullData.returnedLines.start).toBe(1);
+		expect(fullData.truncationNotice).toContain('startLine=');
+
+		const sliceResult = await tool.execute({ path: 'test.md', startLine: 10, endLine: 12 }, mockContext);
+		expect(sliceResult.success).toBe(true);
+		const sliceData = sliceResult.data as any;
+		expect(sliceData.truncated).toBe(false);
+		expect(sliceData.returnedLines).toEqual({ start: 10, end: 12 });
+		expect(sliceData.content.split('\n')).toHaveLength(3);
+		expect(sliceData.content).toContain('Line 10:');
+		expect(sliceData.content).toContain('Line 12:');
+	});
 });

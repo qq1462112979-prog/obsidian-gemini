@@ -128,6 +128,7 @@ const DEFAULT_SETTINGS: ObsidianGeminiSettings = {
 	mcpServers: [],
 	// Context management
 	contextCompactionThreshold: 20,
+	contextWindowOverride: 0,
 	showTokenUsage: false,
 	// Diff review
 	alwaysShowDiffView: false,

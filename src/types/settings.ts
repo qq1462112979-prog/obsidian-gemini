@@ -90,6 +90,8 @@ export interface ObsidianGeminiSettings {
 	mcpServers: MCPServerConfig[];
 	// Context management
 	contextCompactionThreshold: number;
+	/** Optional manual context window override in tokens (0 = auto-detect from model/provider). */
+	contextWindowOverride: number;
 	showTokenUsage: boolean;
 	// Diff review
 	alwaysShowDiffView: boolean;

@@ -15,6 +15,7 @@ import {
 import { rasterizeSvg, SvgTooLargeError } from '../../utils/svg-rasterizer';
 import { resolvePathToFileOrFolder, toFileEntry } from './utils';
 import { STATE_SUBFOLDERS, stateFolderPath } from '../../services/state-folder';
+import { sliceTextForToolRead } from '../../utils/text-read-guard';
 
 /**
  * Read file content or list folder contents
@@ -25,7 +26,7 @@ export class ReadFileTool implements Tool {
 	category = ToolCategory.READ_ONLY;
 	classification = ToolClassification.READ;
 	description =
-		"Read a file or list a folder's contents. Supports text files (markdown, code, .base, .canvas) and binary files (images, audio, video, PDF). Returns file content with metadata (wikilink, outgoing links, backlinks). For folders, returns a list of children. Path can be a full path, filename, or wikilink text. The .md extension is optional.";
+		"Read a file or list a folder's contents. Supports text files (markdown, code, .base, .canvas) and binary files (images, audio, video, PDF). Returns file content with metadata (wikilink, outgoing links, backlinks). For large text files, output is capped and can be paged using optional startLine/endLine (1-based). For folders, returns a list of children. Path can be a full path, filename, or wikilink text. The .md extension is optional.";
 
 	parameters = {
 		type: 'object' as const,
@@ -34,6 +35,14 @@ export class ReadFileTool implements Tool {
 				type: 'string' as const,
 				description:
 					'Path to the file or folder relative to vault root (e.g., "folder/note.md", "folder/note", or "folder"). Extension is optional for files - will try both with and without .md',
+			},
+			startLine: {
+				type: 'number' as const,
+				description: 'Optional 1-based starting line number for reading a slice of a large text file.',
+			},
+			endLine: {
+				type: 'number' as const,
+				description: 'Optional 1-based inclusive ending line number for reading a slice of a large text file.',
 			},
 		},
 		required: ['path'],
@@ -46,7 +55,10 @@ export class ReadFileTool implements Tool {
 		return 'Reading file';
 	}
 
-	async execute(params: { path: string }, context: ToolExecutionContext): Promise<ToolResult> {
+	async execute(
+		params: { path: string; startLine?: number; endLine?: number },
+		context: ToolExecutionContext
+	): Promise<ToolResult> {
 		const plugin = context.plugin;
 
 		try {
@@ -178,8 +190,12 @@ export class ReadFileTool implements Tool {
 				return { success: false, error: `Unsupported file type: .${file.extension}` };
 			}
 
-			// Text file — read normally
-			const content = await plugin.app.vault.read(file);
+			// Text file — read with soft length guard and optional line slicing
+			const rawContent = await plugin.app.vault.read(file);
+			const slice = sliceTextForToolRead(rawContent, {
+				startLine: params.startLine,
+				endLine: params.endLine,
+			});
 
 			// Get link information using singleton instance
 			const scribeFile = plugin.gfile;
@@ -202,17 +218,29 @@ export class ReadFileTool implements Tool {
 			// Use empty source path to get the shortest/canonical form
 			const canonicalWikilink = scribeFile.getLinkText(file, '');
 
+			const sliceMetadata =
+				slice.sliced || slice.truncated
+					? {
+							truncated: slice.truncated,
+							totalChars: slice.totalChars,
+							totalLines: slice.totalLines,
+							returnedLines: { start: slice.returnedStartLine, end: slice.returnedEndLine },
+							...(slice.truncationNotice && { truncationNotice: slice.truncationNotice }),
+						}
+					: {};
+
 			return {
 				success: true,
 				data: {
 					path: file.path, // Return the actual path that was found
 					type: 'file',
 					wikilink: canonicalWikilink, // Canonical wikilink (e.g., "[[Foo Foo]]" instead of "[[Dogs/Foo Foo]]")
-					content: content,
+					content: slice.content,
 					size: file.stat.size,
 					modified: file.stat.mtime,
 					outgoingLinks: outgoingLinks.sort(), // Sort for consistent output
 					backlinks: backlinks.sort(), // Sort for consistent output
+					...sliceMetadata,
 				},
 			};
 		} catch (error) {

@@ -38,6 +38,10 @@ import { resolveWebSearchEngine, type WebSearchEngine } from '../../services/web
 const SETTING_READERS: Record<string, (settings: ObsidianGeminiSettings) => unknown> = {
 	'ragIndexing.excludeFolders': (settings) => settings.ragIndexing.excludeFolders.join('\n'),
 	webSearchEngine: (settings) => resolveWebSearchEngine(settings),
+	contextWindowOverride: (settings) => {
+		const raw = settings.contextWindowOverride;
+		return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? String(Math.floor(raw)) : '';
+	},
 };
 
 /** `readSettingPath` with `SETTING_READERS` applied first. */
@@ -251,6 +255,27 @@ const writeWebSearchEngine: SettingWriter = async (plugin, _key, value) => {
 	return { needsUpdate: true };
 };
 
+/** Writing `contextWindowOverride`: parses a positive token integer or clears back to 0 (auto). */
+const writeContextWindowOverride: SettingWriter = async (plugin, _key, value) => {
+	if (typeof value === 'number') {
+		plugin.settings.contextWindowOverride =
+			Number.isFinite(value) && value >= 4096 && value <= 10_000_000 ? Math.floor(value) : 0;
+		return { needsUpdate: false };
+	}
+	if (typeof value !== 'string') return { needsUpdate: false };
+	const cleaned = value.trim().replace(/[,\s_]/g, '');
+	if (!cleaned || cleaned === '0') {
+		plugin.settings.contextWindowOverride = 0;
+		return { needsUpdate: false };
+	}
+	if (!/^\d+$/.test(cleaned)) return { needsUpdate: false };
+	const parsed = Number.parseInt(cleaned, 10);
+	if (Number.isFinite(parsed) && parsed >= 4096 && parsed <= 10_000_000) {
+		plugin.settings.contextWindowOverride = parsed;
+	}
+	return { needsUpdate: false };
+};
+
 /**
  * Paths whose write needs extra work beyond the plain assignment
  * `writeSettingPath` performs. Keys are exact paths or a pattern with a
@@ -263,6 +288,7 @@ export const SETTING_WRITERS: Record<string, SettingWriter> = {
 	'features.*.provider': writeFeatureProvider,
 	'features.*.model': writeFeatureModel,
 	webSearchEngine: writeWebSearchEngine,
+	contextWindowOverride: writeContextWindowOverride,
 	defaultProvider: writeDefaultProvider,
 	historyFolder: writeHistoryFolder,
 	apiKeySecretName: writeCredentialField,

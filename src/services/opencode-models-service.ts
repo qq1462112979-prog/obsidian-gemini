@@ -3,10 +3,12 @@ import type { ObsidianGemini } from '../types/plugin';
 import type { GeminiModel } from '../models';
 import { normalizeOpenCodeBaseUrl } from '../api/providers/opencode/config';
 import { CachedModelCatalog, joinBaseUrl, type CatalogEndpoint } from './remote-model-catalog';
+import { resolveCatalogContextWindow } from '../utils/model-context-window';
 import { withTimeout } from '../utils/timeout';
 
 interface OpenCodeModelListEntry {
 	id: string;
+	[key: string]: unknown;
 }
 
 interface OpenCodeModelListResponse {
@@ -135,15 +137,17 @@ export class OpenCodeModelsService {
 
 		return data.data
 			.filter((m): m is OpenCodeModelListEntry => typeof m?.id === 'string' && m.id !== '')
-			.map((m) => this.toGeminiModel(m.id));
+			.map((m) => this.toGeminiModel(m));
 	}
 
-	private toGeminiModel(id: string): GeminiModel {
+	private toGeminiModel(entry: OpenCodeModelListEntry): GeminiModel {
+		const contextWindow = resolveCatalogContextWindow(entry);
 		return {
-			value: id,
-			label: id,
+			value: entry.id,
+			label: entry.id,
 			provider: 'opencode',
 			capabilitiesUnknown: true,
+			...(contextWindow !== undefined && { contextWindow }),
 		};
 	}
 

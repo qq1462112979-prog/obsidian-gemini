@@ -7,6 +7,7 @@ import { t } from '../i18n';
 import { normalizePath } from 'obsidian';
 import type { ObsidianGemini } from '../types/plugin';
 import { SKILL_FILENAME, STATE_SUBFOLDERS, stateFolderPath } from '../services/state-folder';
+import { sliceTextForToolRead } from '../utils/text-read-guard';
 
 /**
  * Build the SKILL.md file path for a skill name, matching SkillManager's layout
@@ -47,6 +48,15 @@ export class ActivateSkillTool implements Tool {
 				description:
 					'Optional path to a specific resource file within the skill directory, relative to the skill root (e.g., "references/REFERENCE.md", "assets/template.hbs"). If omitted, returns the full SKILL.md body content.',
 			},
+			start_line: {
+				type: 'number' as const,
+				description: 'Optional 1-based starting line number when reading a slice of a large skill resource file.',
+			},
+			end_line: {
+				type: 'number' as const,
+				description:
+					'Optional 1-based inclusive ending line number when reading a slice of a large skill resource file.',
+			},
 		},
 		required: ['name'],
 	};
@@ -58,7 +68,10 @@ export class ActivateSkillTool implements Tool {
 		return `Activating skill: ${params.name}`;
 	}
 
-	async execute(params: { name: string; resource_path?: string }, context: ToolExecutionContext): Promise<ToolResult> {
+	async execute(
+		params: { name: string; resource_path?: string; start_line?: number; end_line?: number },
+		context: ToolExecutionContext
+	): Promise<ToolResult> {
 		const plugin = context.plugin;
 
 		try {
@@ -89,12 +102,29 @@ export class ActivateSkillTool implements Tool {
 					};
 				}
 
+				const slice = sliceTextForToolRead(content, {
+					startLine: params.start_line,
+					endLine: params.end_line,
+					continuationHint: 'Pass start_line and end_line on activate_skill to inspect additional sections.',
+				});
+				const sliceMetadata =
+					slice.sliced || slice.truncated
+						? {
+								truncated: slice.truncated,
+								totalChars: slice.totalChars,
+								totalLines: slice.totalLines,
+								returnedLines: { start: slice.returnedStartLine, end: slice.returnedEndLine },
+								...(slice.truncationNotice && { truncationNotice: slice.truncationNotice }),
+							}
+						: {};
+
 				return {
 					success: true,
 					data: {
 						skillName: params.name,
 						resourcePath: params.resource_path,
-						content: content,
+						content: slice.content,
+						...sliceMetadata,
 					},
 				};
 			}

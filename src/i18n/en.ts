@@ -3564,6 +3564,23 @@ export const en = {
 		message: 'Older turns are summarized once the context window reaches this percentage full.',
 		context: 'Description under the context-compaction-threshold slider on the Advanced settings sub-page.',
 	},
+	'settings.advanced.contextWindowOverrideName': {
+		message: 'Custom context window (tokens)',
+		context: 'Text field label on the Advanced settings sub-page for overriding the detected model context window.',
+	},
+	'settings.advanced.contextWindowOverrideDesc': {
+		message:
+			'Override the detected model input limit in tokens (e.g. 256000). Leave blank or 0 to auto-detect from the model catalog.',
+		context: 'Description under the custom context window override input on the Advanced settings sub-page.',
+	},
+	'settings.advanced.contextWindowOverridePlaceholder': {
+		message: 'Auto (e.g. 256000)',
+		context: 'Placeholder inside the custom context window override input.',
+	},
+	'settings.advanced.contextWindowOverrideError': {
+		message: 'Enter 0 (or leave blank) for auto, or a token limit between 4,096 and 10,000,000.',
+		context: 'Validation error shown when the custom context window override is out of range or non-numeric.',
+	},
 	'settings.advanced.stopOnToolErrorName': {
 		message: 'Stop the agent when a tool fails',
 		context: 'Toggle label on the Advanced settings sub-page.',

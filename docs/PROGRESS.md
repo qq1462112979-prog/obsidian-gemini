@@ -5,8 +5,8 @@
 
 ## 1. 当前状态
 
-- **当前阶段**：WebSearch（Tavily + DuckDuckGo）与 WebFetch（本地 Turndown 直连）去 Gemini 化已完成并部署；实测确认 OpenCode Go `/responses` 不支持服务端 `web_search`。
-- **下一步动作**：① 按需推进 RAG 可配置精细筛选规则；② 修复 P2 `ContextManager` Token 校准污染；③ 基于通用 WebSearch/WebFetch 搭客户端 DeepResearch。
+- **当前阶段**：P2-A 上下文治理闭环（三层窗口识别 + 自定义窗口覆盖 + `ContextManager` Token 校准防污染 + 大文本读保护）已完成并部署；搜索工具展示名已按引擎动态切换。
+- **下一步动作**：① 推进 P2-B Local RAG 可配置精细筛选规则；② 推进 P1 基于通用 WebSearch/WebFetch/Local RAG 的客户端 DeepResearch。
 - **当前阻塞项**：无。
 
 ## 2. 模块进度与演进路线图
@@ -31,9 +31,10 @@
   - 基于通用 WebSearch + WebFetch + 本地 Local RAG 编排多轮研究报告。
 - [ ] **P2 · RAG 可配置精细筛选规则**：
   - 将排除后缀（`*.univer.md` 等）、排除标签/`rag: false`、单文件 KB 上限与可选白名单目录开放至设置页。
-- [ ] **P2 · `ContextManager` Token 校准防污染 + 大文件读保护**：
-  - 修复 `sanitizeContentsForTokenCount` 将 `functionResponse` 截断到 1,000 字符后仍参与 `chars/token` 校准，导致比率跌至 `0.11` 并触发连锁提前压缩风暴的问题（加合理区间钳位 + 修复分母统计）。
-  - 给 `read_file` / 日志类大文件读取增加体积保护或分段提示，避免单次读 254 KB `debug.log` 撑爆上下文。
+- [x] **P2-A · 上下文治理闭环（窗口识别 + Token 校准防污染 + 大文本读保护）**：
+  - 上下文窗口三层解析：高级设置页 `contextWindowOverride`（默认 `0` 自动）> `/models` 元数据字段提取（`context_length`/`max_input_tokens`/`limit.context` 等）> 仓库已核实家族兜底（GPT-5.6/6 922K、Gemini 2+ 1M、Claude 200K）。
+  - `ContextManager` 非 Gemini 估算改用未截断 `measureContentsCharLength`（仍折叠 `inlineData`），`chars/token` 校准钳位在 `[1.0, 6.0]`，杜绝大工具返回拉垮比率触发提前压缩风暴。
+  - `read_file` 与 `activate_skill` 读资源接入 40,000 字符软上限与 1-based 分页参数（`startLine`/`endLine`、`start_line`/`end_line`）。
 - [ ] **P3 · 体验补齐（按需）**：
   - `stopOnToolError` 对只读/参数错误更温和（当前已在 Vault 配置设为 `false` 缓解）。
   - 按需支持非官方模型自定义上下文窗口覆盖（当前 DeepSeek 128K 与默认 `128_000` 一致，不急）。
@@ -53,6 +54,7 @@
 
 ## 4. 近期里程碑
 
+- `2027-01-02`：完成 P2-A 上下文治理闭环（三层窗口识别 + `contextWindowOverride` + Token 校准防污染 + 40K 大文本分段读保护）与搜索工具动态展示名修复并部署。
 - `2027-01-02`：实测排除 OpenCode Go 服务端 `web_search`，完成 WebSearch（Tavily + DuckDuckGo）与 WebFetch 本地直连去 Gemini 化并部署。
 - `2027-01-01`：完成 P1 Local RAG 可观测性（`searchWithMeta` 真实模式/告警）与体积治理（v2 Q8 向量压缩 + 跳过 `.univer.md`/超大文件），并通过 `rdp` 部署生产库。
 - `2027-01-01`：完成首轮 Fork 功能全量提交（`03b8d38b1`）、GitHub Fork 推送、`rdp` 规范部署、实测日志审视与 `docs/FORK_DEV.md` / `docs/PROGRESS.md` 建档。

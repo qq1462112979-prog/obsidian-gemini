@@ -1369,6 +1369,79 @@ describe('ContextManager', () => {
 				expect(calibrationLogs[0]).toContain('Calibrated estimated chars/token for gpt-test');
 				expect(calibrationLogs[0]).not.toContain('Ollama');
 			});
+
+			test('does not let large functionResponse payloads poison chars/token down to ~0.1', async () => {
+				const openaiCtx = buildOpenAIContext();
+				const largeToolHistory = [
+					{ role: 'user', parts: [{ text: 'Inspect debug log' }] },
+					{
+						role: 'user',
+						parts: [
+							{
+								functionResponse: {
+									name: 'read_file',
+									response: { content: 'L'.repeat(100_000) },
+								},
+							},
+						],
+					},
+				];
+
+				await openaiCtx.prepareHistory(largeToolHistory, 'deepseek-v4.1-flash');
+				// Real prompt tokens for 100k ASCII chars (~25k tokens)
+				openaiCtx.updateUsageMetadata({ promptTokenCount: 25_000 }, 'deepseek-v4.1-flash');
+
+				const followUp = [{ role: 'user', parts: [{ text: 'x'.repeat(4_000) }] }];
+				const estimated = await openaiCtx.countTokens('deepseek-v4.1-flash', followUp);
+				// Should stay near ~1,000 tokens (4 chars/token), NOT blow up 10x–30x from ratio poisoning
+				expect(estimated).toBeLessThan(2_000);
+			});
+
+			test('clamps extreme skewed observations within physical bounds [1.0, 6.0]', async () => {
+				const openaiCtx = buildOpenAIContext();
+				const tinyHistory = [{ role: 'user', parts: [{ text: 'hi' }] }];
+
+				// Simulate huge system prompt / tool schema overhead dwarfing tiny history
+				await openaiCtx.prepareHistory(tinyHistory, 'skewed-model');
+				openaiCtx.updateUsageMetadata({ promptTokenCount: 50_000 }, 'skewed-model');
+
+				// Even after several skewed turns, ratio must never collapse below 1.0 chars/token
+				for (let i = 0; i < 6; i++) {
+					await openaiCtx.prepareHistory(tinyHistory, 'skewed-model');
+					openaiCtx.updateUsageMetadata({ promptTokenCount: 50_000 }, 'skewed-model');
+				}
+
+				const sample = [{ role: 'user', parts: [{ text: 'a'.repeat(1_000) }] }];
+				const estimated = await openaiCtx.countTokens('skewed-model', sample);
+				// At >= 1.0 chars/token, ~1050 JSON chars can never exceed ~1,100 tokens
+				expect(estimated).toBeLessThanOrEqual(1_200);
+			});
+
+			test('respects contextWindowOverride and falls back to verified model family windows', async () => {
+				const overridePlugin = {
+					...mockPlugin,
+					apiKey: '',
+					settings: {
+						...routedSettings(mockPlugin.settings, { chat: 'opencode' }),
+						contextWindowOverride: 256_000,
+					},
+				};
+				const overrideCtx = new ContextManager(overridePlugin, mockLogger);
+				expect((await overrideCtx.getTokenUsage('deepseek-v4.1-flash')).inputTokenLimit).toBe(256_000);
+
+				const autoPlugin = {
+					...mockPlugin,
+					apiKey: '',
+					settings: {
+						...routedSettings(mockPlugin.settings, { chat: 'opencode' }),
+						contextWindowOverride: 0,
+					},
+				};
+				const autoCtx = new ContextManager(autoPlugin, mockLogger);
+				expect((await autoCtx.getTokenUsage('gpt-5.6-luna')).inputTokenLimit).toBe(922_000);
+				expect((await autoCtx.getTokenUsage('claude-haiku-5-5')).inputTokenLimit).toBe(200_000);
+				expect((await autoCtx.getTokenUsage('deepseek-v4.1-flash')).inputTokenLimit).toBe(128_000);
+			});
 		});
 	});
 

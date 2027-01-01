@@ -34,6 +34,25 @@ export function advancedPage(ctx: SettingsContext): SettingDefinitionPage {
 						},
 					},
 					{
+						name: t('settings.advanced.contextWindowOverrideName'),
+						desc: t('settings.advanced.contextWindowOverrideDesc'),
+						control: {
+							type: 'text',
+							key: 'contextWindowOverride',
+							placeholder: t('settings.advanced.contextWindowOverridePlaceholder'),
+							validate: (value: string) => {
+								const cleaned = value.trim().replace(/[,\s_]/g, '');
+								if (!cleaned || cleaned === '0') return undefined;
+								if (!/^\d+$/.test(cleaned)) return t('settings.advanced.contextWindowOverrideError');
+								const parsed = Number.parseInt(cleaned, 10);
+								if (!Number.isFinite(parsed) || parsed < 4096 || parsed > 10_000_000) {
+									return t('settings.advanced.contextWindowOverrideError');
+								}
+								return undefined;
+							},
+						},
+					},
+					{
 						name: t('settings.advanced.stopOnToolErrorName'),
 						desc: t('settings.advanced.stopOnToolErrorDesc'),
 						control: { type: 'toggle', key: 'stopOnToolError' },
