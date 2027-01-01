@@ -364,7 +364,33 @@ export class RagSearchTool implements Tool {
 				? (filePath: string) => (!folder || isPathInFolder(filePath, folder)) && matchesTags(filePath)
 				: undefined;
 
-		const hits = await service.search(params.query, maxResults, filter ? { filter } : undefined);
+		const report = service.searchWithMeta
+			? await service.searchWithMeta(params.query, maxResults, filter ? { filter } : undefined)
+			: null;
+		const hits = report
+			? report.results
+			: await service.search(params.query, maxResults, filter ? { filter } : undefined);
+		const stats = service.getStats?.();
+		const effectiveMode = report ? report.effectiveMode : stats?.mode;
+		const configuredMode = report ? report.configuredMode : stats?.mode;
+		const degraded = report?.degraded ?? false;
+		const warning = report?.fallbackReason;
+		const indexStats = report
+			? {
+					indexedFiles: report.indexedFiles,
+					chunkCount: report.chunkCount,
+					vectorCount: report.vectorCount,
+					embeddingModel: report.embeddingModel,
+				}
+			: stats
+				? {
+						indexedFiles: stats.fileCount,
+						chunkCount: stats.chunkCount,
+						vectorCount: stats.vectorCount,
+						embeddingModel: null,
+					}
+				: undefined;
+
 		const results = hits.slice(0, maxResults).map((hit) => ({
 			path: hit.filePath,
 			filePath: hit.filePath,
@@ -382,7 +408,9 @@ export class RagSearchTool implements Tool {
 								`[${index + 1}] ${result.filePath}${result.heading ? ` — ${result.heading}` : ''}\n${result.excerpt}`
 						)
 						.join('\n\n')
-				: 'No relevant passages found';
+				: warning || 'No relevant passages found';
+		const baseMessage = results.length > 0 ? `Found ${results.length} relevant passages` : 'No relevant passages found';
+		const message = warning ? `${baseMessage} (${warning})` : baseMessage;
 
 		return {
 			success: true,
@@ -391,8 +419,12 @@ export class RagSearchTool implements Tool {
 				summary,
 				results,
 				totalMatches: results.length,
-				message: results.length > 0 ? `Found ${results.length} relevant passages` : 'No relevant passages found',
-				mode: service.getStats?.().mode,
+				message,
+				mode: effectiveMode,
+				...(configuredMode ? { configuredMode } : {}),
+				...(degraded ? { degraded: true } : {}),
+				...(warning ? { warning } : {}),
+				...(indexStats ? { indexStats } : {}),
 			},
 		};
 	}

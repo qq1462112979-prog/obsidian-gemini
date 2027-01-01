@@ -19,6 +19,7 @@ import {
 	normalizeOpenCodeBaseUrl,
 } from '../../api/providers/opencode/config';
 import { isPathInFolder } from '../../utils/file-utils';
+import { getRawErrorMessage } from '../../utils/error-utils';
 import type { IndexProgress, IndexResult } from '../rag-types';
 import { stateFolderPath } from '../state-folder';
 import { LocalRagEngine } from './local-rag-engine';
@@ -32,8 +33,24 @@ import type {
 import type { EmbeddingConfig } from './embeddings';
 
 export const LOCAL_RAG_INDEX_FILE = 'local-rag-index.json';
+/** Compound Markdown extensions used by Obsidian spreadsheet/drawing plugins that store opaque JSON blobs. */
+const EXCLUDED_NON_PROSE_SUFFIXES = ['.univer.md', '.excalidraw.md', '.canvas.md'] as const;
+/** Upper bound for single-note text length indexed by Local RAG (~200 KB of prose) to block giant data dumps. */
+const MAX_INDEXABLE_NOTE_CHARS = 200_000;
 const MODIFY_DEBOUNCE_MS = 3000;
 const PERSIST_DEBOUNCE_MS = 2000;
+
+export interface LocalRagSearchReport {
+	results: LocalRagSearchResult[];
+	configuredMode: LocalRagMode;
+	effectiveMode: LocalRagMode;
+	degraded: boolean;
+	fallbackReason?: string;
+	indexedFiles: number;
+	chunkCount: number;
+	vectorCount: number;
+	embeddingModel: string | null;
+}
 
 export class LocalRagIndexingService {
 	private plugin: ObsidianGemini;
@@ -81,6 +98,9 @@ export class LocalRagIndexingService {
 					try {
 						this.engine.deserialize(raw);
 						this.rebuildKnownPaths();
+						if (this.engine.wasLoadedFromLegacyFormat) {
+							this.schedulePersist();
+						}
 					} catch (error) {
 						this.plugin.logger.warn('Local RAG: persisted index is invalid, starting fresh:', error);
 						this.engine = new LocalRagEngine(options);
@@ -116,21 +136,98 @@ export class LocalRagIndexingService {
 	}
 
 	async search(query: string, topK = 5, options?: LocalRagSearchOptions): Promise<LocalRagSearchResult[]> {
+		const report = await this.searchWithMeta(query, topK, options);
+		return report.results;
+	}
+
+	/**
+	 * Search the local index and return truthful runtime metadata (effective mode,
+	 * degradation flag/reason, and index counts) so callers never silently mask
+	 * empty indexes or embedding fallbacks.
+	 */
+	async searchWithMeta(query: string, topK = 5, options?: LocalRagSearchOptions): Promise<LocalRagSearchReport> {
+		const stats = this.getStats();
+		const embeddingModel = this.engine?.embeddingModelName ?? (this.configuredModel || null);
+		const baseReport = {
+			configuredMode: stats.mode,
+			indexedFiles: stats.fileCount,
+			chunkCount: stats.chunkCount,
+			vectorCount: stats.vectorCount,
+			embeddingModel,
+		};
+
 		if (!this.engine || !this.initialized) {
-			return [];
+			return {
+				...baseReport,
+				results: [],
+				effectiveMode: stats.mode,
+				degraded: false,
+				fallbackReason: 'Local RAG indexing service is not ready.',
+			};
 		}
+
 		const limit = Math.max(0, Math.floor(topK));
 		if (limit === 0 || !query || query.trim().length === 0) {
-			return [];
+			return {
+				...baseReport,
+				results: [],
+				effectiveMode: stats.mode,
+				degraded: false,
+			};
 		}
+
+		if (stats.chunkCount === 0) {
+			return {
+				...baseReport,
+				results: [],
+				effectiveMode: stats.mode,
+				degraded: false,
+				fallbackReason:
+					'Local RAG index is empty (0 indexed files). Run vault indexing in Settings -> Vault search index.',
+			};
+		}
+
 		if (this.engine.currentMode === 'bm25') {
-			return this.engine.searchBm25(query, limit, options);
+			return {
+				...baseReport,
+				results: this.engine.searchBm25(query, limit, options),
+				effectiveMode: 'bm25',
+				degraded: false,
+			};
 		}
+
+		if (stats.vectorCount === 0) {
+			const fallbackReason =
+				'Hybrid mode is configured but 0 embedding vectors are indexed; fell back to BM25. Re-index the vault to build vectors.';
+			this.plugin.logger.warn(`Local RAG: ${fallbackReason}`);
+			return {
+				...baseReport,
+				results: this.engine.searchBm25(query, limit, options),
+				effectiveMode: 'bm25',
+				degraded: true,
+				fallbackReason,
+			};
+		}
+
 		try {
-			return await this.engine.search(query, limit, options);
+			const results = await this.engine.search(query, limit, options);
+			return {
+				...baseReport,
+				results,
+				effectiveMode: 'hybrid',
+				degraded: false,
+			};
 		} catch (error) {
-			this.plugin.logger.warn('Local RAG: embedding search failed; falling back to BM25 results:', error);
-			return this.engine.searchBm25(query, limit, options);
+			const detail = getRawErrorMessage(error);
+			const fallbackReason = `Embedding search failed (${detail}); fell back to BM25.`;
+			this.plugin.logger.warn(`Local RAG: ${fallbackReason}`, error);
+			return {
+				...baseReport,
+				results: this.engine.searchBm25(query, limit, options),
+				effectiveMode: 'bm25',
+				degraded: true,
+				fallbackReason,
+			};
 		}
 	}
 
@@ -169,6 +266,17 @@ export class LocalRagIndexingService {
 			progressCallback?.({ current, total, currentFile: file.path });
 			try {
 				const content = await this.plugin.app.vault.read(file);
+				if (content.length > MAX_INDEXABLE_NOTE_CHARS) {
+					this.plugin.logger.warn(
+						`Local RAG: skipping oversized file ${file.path} (${content.length} chars > ${MAX_INDEXABLE_NOTE_CHARS})`
+					);
+					if (this.engine.removeFile(file.path)) {
+						this.knownPaths.delete(file.path);
+						changed = true;
+					}
+					result.skipped++;
+					continue;
+				}
 				const indexed = await this.engine.indexFile(file.path, content);
 				if (indexed.skipped) {
 					result.skipped++;
@@ -290,6 +398,16 @@ export class LocalRagIndexingService {
 		if (!this.plugin.settings.ragIndexing.autoSync || !this.isReady() || !this.engine) return;
 		if (!this.isEligiblePath(file.path)) return;
 		const content = await this.plugin.app.vault.read(file);
+		if (content.length > MAX_INDEXABLE_NOTE_CHARS) {
+			this.plugin.logger.warn(
+				`Local RAG: skipping oversized file ${file.path} (${content.length} chars > ${MAX_INDEXABLE_NOTE_CHARS})`
+			);
+			if (this.engine.removeFile(file.path)) {
+				this.knownPaths.delete(file.path);
+				this.schedulePersist();
+			}
+			return;
+		}
 		const result = await this.engine.indexFile(file.path, content);
 		if (result.skipped) return;
 		this.knownPaths.add(file.path);
@@ -334,7 +452,9 @@ export class LocalRagIndexingService {
 	}
 
 	private isEligiblePath(filePath: string): boolean {
-		if (!filePath.toLowerCase().endsWith('.md')) return false;
+		const lowerPath = filePath.toLowerCase();
+		if (!lowerPath.endsWith('.md')) return false;
+		if (EXCLUDED_NON_PROSE_SUFFIXES.some((suffix) => lowerPath.endsWith(suffix))) return false;
 		const settings = this.plugin.settings;
 		const configDir = this.plugin.app.vault.configDir;
 		if (configDir && isPathInFolder(filePath, configDir)) return false;

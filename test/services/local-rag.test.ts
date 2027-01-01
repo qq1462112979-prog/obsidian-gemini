@@ -601,6 +601,51 @@ describe('LocalRagEngine (hybrid mode)', () => {
 		expect(after[0].score).toBeCloseTo(before[0].score, 10);
 	});
 
+	it('serializes high-dimensional vectors compactly with Q8 and loads legacy v1 snapshots', async () => {
+		const highDimVector = (seed: number) =>
+			Array.from({ length: 1024 }, (_, idx) => Math.sin(seed * 13.7 + idx * 0.11) * 0.08);
+		const vecA = highDimVector(1);
+		const vecB = highDimVector(2);
+		mockEmbeddings((text) => (text.includes('纵倾') ? vecA : vecB));
+
+		const engine = new LocalRagEngine({ mode: 'hybrid', embedding: embeddingConfig });
+		await engine.indexFile('docs/trim.md', trimDoc);
+		await engine.indexFile('docs/layout.md', layoutDoc);
+
+		const serializedV2 = engine.serialize();
+		const parsedV2 = JSON.parse(serializedV2) as {
+			version: number;
+			vectorsQ8?: Record<string, string>;
+			vectors?: Record<string, number[]>;
+		};
+		expect(parsedV2.version).toBe(2);
+		expect(parsedV2.vectors).toBeUndefined();
+		expect(Object.keys(parsedV2.vectorsQ8 ?? {})).toHaveLength(2);
+		// 2x 1024-dim uncompressed JSON float arrays exceed 40 KB; Q8 base64 keeps the whole payload < 4 KB.
+		expect(serializedV2.length).toBeLessThan(4500);
+
+		const restoredV2 = new LocalRagEngine({ mode: 'hybrid', embedding: embeddingConfig });
+		restoredV2.deserialize(serializedV2);
+		expect(restoredV2.wasLoadedFromLegacyFormat).toBe(false);
+		const resultsV2 = await restoredV2.search('纵倾', 2);
+		expect(resultsV2[0].filePath).toBe('docs/trim.md');
+		expect(resultsV2[0].matchedBy).toBe('hybrid');
+
+		// Legacy v1 payload with plain number[] vectors still deserializes cleanly and flags legacy migration.
+		const legacyV1 = JSON.stringify({
+			...parsedV2,
+			version: 1,
+			vectorsQ8: undefined,
+			vectors: { 'docs/trim.md#0': vecA, 'docs/layout.md#0': vecB },
+		});
+		const restoredV1 = new LocalRagEngine({ mode: 'hybrid', embedding: embeddingConfig });
+		restoredV1.deserialize(legacyV1);
+		expect(restoredV1.wasLoadedFromLegacyFormat).toBe(true);
+		expect(restoredV1.getStats().vectorCount).toBe(2);
+		const resultsV1 = await restoredV1.search('纵倾', 2);
+		expect(resultsV1[0].filePath).toBe('docs/trim.md');
+	});
+
 	it('drops vectors and forces re-embedding when the embedding model changes', async () => {
 		mockEmbeddings(categoryVector);
 		const engine = new LocalRagEngine({ mode: 'hybrid', embedding: embeddingConfig });

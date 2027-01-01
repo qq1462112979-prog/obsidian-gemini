@@ -28,6 +28,8 @@ function buildSettings(overrides: Partial<ObsidianGeminiSettings> = {}): Obsidia
 		apiKeySecretName: '',
 		openaiBaseUrl: 'https://api.openai.com/v1',
 		openaiApiKeySecretName: '',
+		opencodeBaseUrl: 'https://opencode.ai/inference',
+		opencodeApiKeySecretName: '',
 		anthropicApiKeySecretName: '',
 		openrouterApiKeySecretName: '',
 		ollamaApiKeySecretName: '',

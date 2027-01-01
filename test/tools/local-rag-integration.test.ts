@@ -187,10 +187,76 @@ describe('LocalRagIndexingService + RagSearchTool', () => {
 		mockedRequestUrl.mockResolvedValueOnce({ status: 500, json: { error: 'embedding down' }, text: '' });
 		const result = await new RagSearchTool().execute({ query: '纵倾调整' }, contextFor(plugin));
 		expect(result.success).toBe(true);
-		const data = result.data as { results: Array<{ filePath: string; matchedBy: string }> };
+		const data = result.data as {
+			mode: string;
+			configuredMode: string;
+			degraded?: boolean;
+			warning?: string;
+			message: string;
+			indexStats?: { indexedFiles: number; chunkCount: number; vectorCount: number; embeddingModel: string | null };
+			results: Array<{ filePath: string; matchedBy: string }>;
+		};
+		expect(data.mode).toBe('bm25');
+		expect(data.configuredMode).toBe('hybrid');
+		expect(data.degraded).toBe(true);
+		expect(data.warning).toContain('Embedding search failed');
+		expect(data.message).toContain('Embedding search failed');
+		expect(data.indexStats).toEqual({
+			indexedFiles: 1,
+			chunkCount: 1,
+			vectorCount: 1,
+			embeddingModel: 'text-embedding-3-small',
+		});
 		expect(data.results[0].filePath).toBe('docs/trim.md');
 		expect(data.results[0].matchedBy).toBe('bm25');
 		expect(plugin.logger.warn).toHaveBeenCalled();
+	});
+
+	it('reports an explicit warning when the local index is empty', async () => {
+		const { plugin } = makePlugin({}, { provider: 'openai', model: 'BAAI/bge-m3' });
+		const service = new LocalRagIndexingService(plugin as never);
+		plugin.localRagIndexing = service;
+		await service.initialize();
+
+		const result = await new RagSearchTool().execute({ query: '总布置' }, contextFor(plugin));
+		expect(result.success).toBe(true);
+		const data = result.data as {
+			mode: string;
+			totalMatches: number;
+			warning?: string;
+			message: string;
+			indexStats?: { indexedFiles: number; vectorCount: number };
+		};
+		expect(data.totalMatches).toBe(0);
+		expect(data.warning).toContain('empty');
+		expect(data.message).toContain('empty');
+		expect(data.indexStats?.indexedFiles).toBe(0);
+	});
+
+	it('skips non-prose compound extensions (.univer.md, .excalidraw.md) and oversized data dumps', async () => {
+		const hugeDump = '# 数据\n\n' + 'x'.repeat(210_000);
+		const { plugin } = makePlugin(
+			{
+				'00 收件箱/常用尺寸代码.univer.md': '{"sheets":{"sheet-01":{"cellData":{}}}}',
+				'00 收件箱/草图.excalidraw.md': '# Drawing\n```json\n{}\n```',
+				'00 收件箱/超大原始数据.md': hugeDump,
+				'docs/trim.md': '# 纵倾调整\n\n船舶纵倾调整与配平说明。',
+			},
+			{ provider: 'opencode', model: '' }
+		);
+		const service = new LocalRagIndexingService(plugin as never);
+		plugin.localRagIndexing = service;
+		await service.initialize();
+
+		const indexed = await service.indexVault();
+		expect(indexed.indexed).toBe(1);
+		expect(indexed.skipped).toBe(1);
+		expect(service.getStats().fileCount).toBe(1);
+
+		const result = await new RagSearchTool().execute({ query: '纵倾调整' }, contextFor(plugin));
+		expect(result.success).toBe(true);
+		const data = result.data as { results: Array<{ filePath: string }> };
+		expect(data.results.map((r) => r.filePath)).toEqual(['docs/trim.md']);
 	});
 
 	it('filters by folder and tags before applying maxResults truncation', async () => {

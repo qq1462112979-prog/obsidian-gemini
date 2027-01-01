@@ -5,9 +5,9 @@
 
 ## 1. 当前状态
 
-- **当前阶段**：第一阶段核心功能已上线使用（`feat/opencode-local-rag` @ `03b8d38b1`，基于上游 `v4.15.0` / `3f2a1cf62`），生产库 `E:\总布置笔记` 已通过 `rdp` 部署并验证运行。
-- **Vault 现行配置**：对话走 `opencode`（`deepseek-v4.1-flash`），RAG 走本地混合引擎 `openai` 硅基流动（`BAAI/bge-m3`，已索引 150 篇 / 1,499 向量 / 35 MB），WebSearch & DeepResearch 仍指向 `gemini`（触发免费层 429）。
-- **下一步动作**：优先推进 P1 两项——① Local RAG 可观测性与超大非正文笔记过滤；② WebSearch / WebFetch / DeepResearch 去 Gemini 化方案设计与实现。
+- **当前阶段**：Local RAG 可观测性与体积治理（v2 Q8 量化 + 非正文/超大文件过滤 + 真实降级报告）已完成并部署，下一步进入 WebSearch / WebFetch / DeepResearch 去 Gemini 化。
+- **Vault 现行配置**：对话走 `opencode`（`deepseek-v4.1-flash`），RAG 走本地混合引擎 `openai` 硅基流动（`BAAI/bge-m3`，重加载后自动迁至 v2 Q8 紧凑格式，重扫时自动剔除 `.univer.md`），WebSearch & DeepResearch 仍指向 `gemini`（触发免费层 429）。
+- **下一步动作**：① 敲定并实现 WebSearch / WebFetch / DeepResearch 去 Gemini 化方案；② 修复 P2 `ContextManager` Token 校准污染。
 - **当前阻塞项**：无。
 
 ## 2. 模块进度与演进路线图
@@ -22,9 +22,9 @@
 
 ### 规划中（基于实测日志与源码审视收敛）
 
-- [ ] **P1 · Local RAG 可观测性与体积治理**：
-  - `vault_semantic_search` 返回真实 `effectiveMode`、`indexedFiles` 与降级/空索引提示（消除 Embedding 失败静默回退 BM25 却仍报 `hybrid` 的黑盒）。
-  - 过滤超大非正文笔记（如 `.univer.md` 大 JSON 表格）并评估向量存储瘦身（当前 150 篇 `local-rag-index.json` 已达 35 MB）。
+- [x] **P1 · Local RAG 可观测性与体积治理**：
+  - `vault_semantic_search` 通过 `searchWithMeta` 返回真实 `mode`（`effectiveMode`）、`configuredMode`、`degraded`、`warning` 与 `indexStats`，消除静默降级与空索引黑盒。
+  - 默认跳过 `.univer.md` / `.excalidraw.md` / `.canvas.md` 及 >200 KB 数据转储；向量持久化升级为 v2 Q8 量化 Base64（向后兼容 v1，重启加载旧索引自动后台压缩落盘，免重调 Embedding API）。
 - [ ] **P1 · WebSearch / WebFetch / DeepResearch 去 Gemini 化**：
   - 摆脱 Gemini 免费层 429 `RESOURCE_EXHAUSTED`，支持第三方搜索（Tavily / SearXNG / Exa 等）+ 直接网页抓取 + 当前对话模型综合。
 - [ ] **P2 · `ContextManager` Token 校准防污染 + 大文件读保护**：
@@ -48,4 +48,5 @@
 
 ## 4. 近期里程碑
 
+- `2027-01-01`：完成 P1 Local RAG 可观测性（`searchWithMeta` 真实模式/告警）与体积治理（v2 Q8 向量压缩 + 跳过 `.univer.md`/超大文件），并通过 `rdp` 部署生产库。
 - `2027-01-01`：完成首轮 Fork 功能全量提交（`03b8d38b1`）、GitHub Fork 推送、`rdp` 规范部署、实测日志审视与 `docs/FORK_DEV.md` / `docs/PROGRESS.md` 建档。
