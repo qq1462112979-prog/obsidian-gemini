@@ -16,7 +16,12 @@
  */
 
 import { Notice } from 'obsidian';
-import { DEFAULT_WEB_SEARCH_ENGINE, type ObsidianGeminiSettings } from '../../types/settings';
+import {
+	DEFAULT_RAG_EXCLUDE_PATTERNS,
+	DEFAULT_RAG_MAX_FILE_SIZE_KB,
+	DEFAULT_WEB_SEARCH_ENGINE,
+	type ObsidianGeminiSettings,
+} from '../../types/settings';
 import { normalizeStateFolderPath } from '../../utils/settings-migrations';
 import { featureRoute, rememberModel, recallModel } from '../../api/feature-routing';
 import { FEATURE_IDS, type FeatureId, type RoutedProvider } from '../../types/features';
@@ -37,6 +42,16 @@ import { resolveWebSearchEngine, type WebSearchEngine } from '../../services/web
  */
 const SETTING_READERS: Record<string, (settings: ObsidianGeminiSettings) => unknown> = {
 	'ragIndexing.excludeFolders': (settings) => settings.ragIndexing.excludeFolders.join('\n'),
+	'ragIndexing.includeFolders': (settings) => (settings.ragIndexing.includeFolders ?? []).join('\n'),
+	'ragIndexing.excludePatterns': (settings) =>
+		(settings.ragIndexing.excludePatterns ?? [...DEFAULT_RAG_EXCLUDE_PATTERNS]).join('\n'),
+	'ragIndexing.excludeTags': (settings) => (settings.ragIndexing.excludeTags ?? []).join('\n'),
+	'ragIndexing.maxFileSizeKB': (settings) => {
+		const raw = settings.ragIndexing.maxFileSizeKB;
+		return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0
+			? String(Math.floor(raw))
+			: String(DEFAULT_RAG_MAX_FILE_SIZE_KB);
+	},
 	webSearchEngine: (settings) => resolveWebSearchEngine(settings),
 	contextWindowOverride: (settings) => {
 		const raw = settings.contextWindowOverride;

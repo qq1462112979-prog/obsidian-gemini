@@ -3893,6 +3893,58 @@ export const en = {
 		message: 'folder/subfolder',
 		context: 'Placeholder text in the exclude-folders textarea.',
 	},
+	'settings.rag.includeFoldersName': {
+		message: 'Include folders (whitelist)',
+		context: 'Textarea label for optional whitelist folders on the Vault search index settings sub-page.',
+	},
+	'settings.rag.includeFoldersDesc': {
+		message:
+			'Optional. One folder path per line. Leave blank to index the whole vault; exclude rules still take priority. Affects indexing only — does not block chat tools from reading notes.',
+		context: 'Description under the include-folders whitelist textarea on the Vault search index settings sub-page.',
+	},
+	'settings.rag.includeFoldersPlaceholder': {
+		message: 'Leave blank for entire vault',
+		context: 'Placeholder text in the include-folders whitelist textarea.',
+	},
+	'settings.rag.excludePatternsName': {
+		message: 'Exclude file patterns',
+		context: 'Textarea label for glob/suffix exclusion patterns on the Vault search index settings sub-page.',
+	},
+	'settings.rag.excludePatternsDesc': {
+		message:
+			'One glob or suffix pattern per line (e.g. *.univer.md, *.excalidraw.md, drafts/**). Affects indexing only; click Sync index after editing to prune old chunks.',
+		context: 'Description under the exclude-patterns textarea on the Vault search index settings sub-page.',
+	},
+	'settings.rag.excludePatternsPlaceholder': {
+		message: '*.univer.md\n*.excalidraw.md\n*.canvas.md',
+		context: 'Placeholder text in the exclude-patterns textarea.',
+	},
+	'settings.rag.excludeTagsName': {
+		message: 'Exclude tags',
+		context: 'Textarea label for tag exclusions on the Vault search index settings sub-page.',
+	},
+	'settings.rag.excludeTagsDesc': {
+		message:
+			'One tag per line (e.g. #archive). Matches frontmatter and inline tags (including subtags). Notes with frontmatter "rag: false" are also skipped automatically.',
+		context: 'Description under the exclude-tags textarea on the Vault search index settings sub-page.',
+	},
+	'settings.rag.excludeTagsPlaceholder': {
+		message: '#archive\n#clippings',
+		context: 'Placeholder text in the exclude-tags textarea.',
+	},
+	'settings.rag.maxFileSizeKBName': {
+		message: 'Max note size (KB)',
+		context: 'Text field label for single-note size cap in Local RAG indexing.',
+	},
+	'settings.rag.maxFileSizeKBDesc': {
+		message:
+			'Skip notes larger than this limit to avoid indexing giant data dumps (default 200 KB). Enter 0 for no limit.',
+		context: 'Description under the max-note-size field on the Vault search index settings sub-page.',
+	},
+	'settings.rag.maxFileSizeKBError': {
+		message: 'Enter 0 (unlimited) or a whole number between 1 and 100,000.',
+		context: 'Validation error when max note size KB is invalid.',
+	},
 	'settings.rag.summaryOn': {
 		message: 'On · {count} files',
 		context:

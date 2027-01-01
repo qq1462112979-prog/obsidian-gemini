@@ -379,4 +379,44 @@ describe('RAG provider settings UI', () => {
 		);
 		expect(featureRowDisplay(makeCtx('ollama', ''), 'rag')).toBe('Ollama · BM25 local full-text');
 	});
+
+	it('applies whitelist, excludePatterns, excludeTags, rag:false, and maxFileSizeKB in LocalRagIndexingService', async () => {
+		const { plugin } = makePlugin(
+			{
+				'10 知识/keep.md': '# 保留\n\n核心总布置规范内容。',
+				'10 知识/table.univer.md': '# 表格\n\n大量表格数据。',
+				'10 知识/archived.md': '# 归档\n\n旧版本内容。',
+				'10 知识/optout.md': '# 跳过\n\n不希望进入索引。',
+				'10 知识/huge.md': `# 超大\n\n${'A'.repeat(4000)}`,
+				'99 杂物/other.md': '# 杂物\n\n不在白名单目录内。',
+			},
+			{ provider: 'opencode', model: '' },
+			{ '10 知识/archived.md': ['#archive/2025'] }
+		);
+		(plugin.app.metadataCache.getFileCache as Mock).mockImplementation((file: { path: string }) => {
+			if (file.path === '10 知识/archived.md') return { tags: [{ tag: '#archive/2025' }] };
+			if (file.path === '10 知识/optout.md') return { frontmatter: { rag: false } };
+			return null;
+		});
+		Object.assign(plugin.settings.ragIndexing, {
+			includeFolders: ['10 知识'],
+			excludePatterns: ['*.univer.md'],
+			excludeTags: ['#archive'],
+			maxFileSizeKB: 2,
+		});
+
+		const service = new LocalRagIndexingService(plugin as never);
+		plugin.localRagIndexing = service;
+		await service.initialize();
+
+		const res = await service.indexVault();
+		expect(res.indexed).toBe(1);
+		expect(res.skipped).toBe(1); // huge.md skipped by 2 KB cap
+		expect(service.getStats().fileCount).toBe(1);
+
+		// Narrowing excludePatterns + syncing prunes previously indexed keep.md
+		(plugin.settings.ragIndexing as { excludePatterns?: string[] }).excludePatterns = ['*.univer.md', 'keep.md'];
+		await service.syncChanges();
+		expect(service.getStats().fileCount).toBe(0);
+	});
 });

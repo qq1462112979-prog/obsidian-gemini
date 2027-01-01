@@ -189,3 +189,35 @@ describe('RAG_WRITERS["ragIndexing.enabled"]', () => {
 		expect(plugin.logger.error).toHaveBeenCalled();
 	});
 });
+
+describe('RAG_WRITERS local filter settings', () => {
+	it('parses includeFolders, excludePatterns, excludeTags, and maxFileSizeKB cleanly', async () => {
+		const plugin = makePlugin();
+
+		await RAG_WRITERS['ragIndexing.includeFolders'](
+			plugin,
+			'ragIndexing.includeFolders',
+			'10 知识库\n\n.obsidian\n20 专题'
+		);
+		expect(plugin.settings.ragIndexing.includeFolders).toEqual(['10 知识库', '20 专题']);
+
+		await RAG_WRITERS['ragIndexing.excludePatterns'](
+			plugin,
+			'ragIndexing.excludePatterns',
+			'*.univer.md\n  drafts/**  \n'
+		);
+		expect(plugin.settings.ragIndexing.excludePatterns).toEqual(['*.univer.md', 'drafts/**']);
+
+		await RAG_WRITERS['ragIndexing.excludeTags'](plugin, 'ragIndexing.excludeTags', '#archive\n clippings \n');
+		expect(plugin.settings.ragIndexing.excludeTags).toEqual(['#archive', 'clippings']);
+
+		await RAG_WRITERS['ragIndexing.maxFileSizeKB'](plugin, 'ragIndexing.maxFileSizeKB', '150');
+		expect(plugin.settings.ragIndexing.maxFileSizeKB).toBe(150);
+
+		await RAG_WRITERS['ragIndexing.maxFileSizeKB'](plugin, 'ragIndexing.maxFileSizeKB', '0');
+		expect(plugin.settings.ragIndexing.maxFileSizeKB).toBe(0);
+
+		await RAG_WRITERS['ragIndexing.maxFileSizeKB'](plugin, 'ragIndexing.maxFileSizeKB', '');
+		expect(plugin.settings.ragIndexing.maxFileSizeKB).toBe(200);
+	});
+});

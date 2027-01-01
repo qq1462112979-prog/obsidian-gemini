@@ -5,8 +5,8 @@
 
 ## 1. 当前状态
 
-- **当前阶段**：P2-A 上下文治理闭环（三层窗口识别 + 自定义窗口覆盖 + `ContextManager` Token 校准防污染 + 大文本读保护）已完成并部署；搜索工具展示名已按引擎动态切换。
-- **下一步动作**：① 推进 P2-B Local RAG 可配置精细筛选规则；② 推进 P1 基于通用 WebSearch/WebFetch/Local RAG 的客户端 DeepResearch。
+- **当前阶段**：P2（P2-A 上下文治理闭环 + P2-B Local RAG 可配置精细筛选规则）全部完成并部署。
+- **下一步动作**：推进 P1 基于通用 WebSearch（Tavily/DuckDuckGo）+ 本地 WebFetch + Local RAG 的客户端 DeepResearch 去 Gemini 化。
 - **当前阻塞项**：无。
 
 ## 2. 模块进度与演进路线图
@@ -29,8 +29,9 @@
   - 选 Tavily 或 DuckDuckGo 时，`google_search` 走独立后端，`fetch_url` 自动走内置 `requestUrl + Turndown` 直出 Markdown，完全脱离 Gemini 额度。
 - [ ] **P1 · 客户端 DeepResearch 去 Gemini 化**：
   - 基于通用 WebSearch + WebFetch + 本地 Local RAG 编排多轮研究报告。
-- [ ] **P2 · RAG 可配置精细筛选规则**：
-  - 将排除后缀（`*.univer.md` 等）、排除标签/`rag: false`、单文件 KB 上限与可选白名单目录开放至设置页。
+- [x] **P2-B · RAG 可配置精细筛选规则**：
+  - 新增纯函数过滤引擎 `src/services/local-rag/rag-filter.ts`，在「仓库搜索索引 → 索引内容」开放白名单目录（`includeFolders`）、通配符/后缀排除（`excludePatterns`，默认 `*.univer.md`/`*.excalidraw.md`/`*.canvas.md`）、标签排除（`excludeTags`，含子标签）+ Frontmatter `rag: false` 跳过、以及单篇大小上限（`maxFileSizeKB`，默认 200 KB，`0` 不限）。
+  - 严格仅作用于索引流程，不影响对话工具读笔记；修改规则后同步索引或保存笔记自动剔除不再合规的旧分块。
 - [x] **P2-A · 上下文治理闭环（窗口识别 + Token 校准防污染 + 大文本读保护）**：
   - 上下文窗口三层解析：高级设置页 `contextWindowOverride`（默认 `0` 自动）> `/models` 元数据字段提取（`context_length`/`max_input_tokens`/`limit.context` 等）> 仓库已核实家族兜底（GPT-5.6/6 922K、Gemini 2+ 1M、Claude 200K）。
   - `ContextManager` 非 Gemini 估算改用未截断 `measureContentsCharLength`（仍折叠 `inlineData`），`chars/token` 校准钳位在 `[1.0, 6.0]`，杜绝大工具返回拉垮比率触发提前压缩风暴。
@@ -54,6 +55,7 @@
 
 ## 4. 近期里程碑
 
+- `2027-01-02`：完成 P2-B Local RAG 可配置精细筛选规则（白名单目录、通配符排除、标签/`rag: false` 排除、单文件 KB 上限）并部署。
 - `2027-01-02`：完成 P2-A 上下文治理闭环（三层窗口识别 + `contextWindowOverride` + Token 校准防污染 + 40K 大文本分段读保护）与搜索工具动态展示名修复并部署。
 - `2027-01-02`：实测排除 OpenCode Go 服务端 `web_search`，完成 WebSearch（Tavily + DuckDuckGo）与 WebFetch 本地直连去 Gemini 化并部署。
 - `2027-01-01`：完成 P1 Local RAG 可观测性（`searchWithMeta` 真实模式/告警）与体积治理（v2 Q8 向量压缩 + 跳过 `.univer.md`/超大文件），并通过 `rdp` 部署生产库。

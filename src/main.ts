@@ -56,7 +56,11 @@ import { t } from './i18n';
 import { apiKeySecretNameFor } from './api/provider-credentials';
 import { DEFAULT_OPENAI_BASE_URL } from './api/providers/openai/config';
 import { DEFAULT_OPENCODE_BASE_URL } from './api/providers/opencode/config';
-import { DEFAULT_WEB_SEARCH_ENGINE } from './types/settings';
+import {
+	DEFAULT_RAG_EXCLUDE_PATTERNS,
+	DEFAULT_RAG_MAX_FILE_SIZE_KB,
+	DEFAULT_WEB_SEARCH_ENGINE,
+} from './types/settings';
 import { resolveWebSearchEngine } from './services/web-search-backends';
 import type { WebSearchEngine } from './services/web-search-backends';
 
@@ -124,6 +128,10 @@ const DEFAULT_SETTINGS: ObsidianGeminiSettings = {
 		excludeFolders: [],
 		autoSync: true,
 		includeAttachments: false,
+		includeFolders: [],
+		excludePatterns: [...DEFAULT_RAG_EXCLUDE_PATTERNS],
+		excludeTags: [],
+		maxFileSizeKB: DEFAULT_RAG_MAX_FILE_SIZE_KB,
 	},
 	mcpServers: [],
 	// Context management
@@ -703,6 +711,24 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 		// different provider for one that can't serve a feature.
 		this.settings.features = sanitizeFeatureRoutes(this.settings.features, this.settings.defaultProvider);
 		this.settings.providerModelMemory = sanitizeProviderModelMemory(this.settings.providerModelMemory);
+
+		// Hydrate nested ragIndexing fields so legacy data.json installs get new
+		// filter defaults without aliasing DEFAULT_SETTINGS.ragIndexing arrays.
+		const persistedRag = this.settings.ragIndexing;
+		this.settings.ragIndexing = {
+			...DEFAULT_SETTINGS.ragIndexing,
+			...(persistedRag ?? {}),
+			excludeFolders: Array.isArray(persistedRag?.excludeFolders) ? [...persistedRag.excludeFolders] : [],
+			includeFolders: Array.isArray(persistedRag?.includeFolders) ? [...persistedRag.includeFolders] : [],
+			excludePatterns: Array.isArray(persistedRag?.excludePatterns)
+				? [...persistedRag.excludePatterns]
+				: [...DEFAULT_RAG_EXCLUDE_PATTERNS],
+			excludeTags: Array.isArray(persistedRag?.excludeTags) ? [...persistedRag.excludeTags] : [],
+			maxFileSizeKB:
+				typeof persistedRag?.maxFileSizeKB === 'number' && Number.isFinite(persistedRag.maxFileSizeKB)
+					? Math.max(0, Math.floor(persistedRag.maxFileSizeKB))
+					: DEFAULT_RAG_MAX_FILE_SIZE_KB,
+		};
 
 		// The state folder comes from a free-text field, so a hand-typed trailing
 		// (or duplicate/leading) slash can persist to data.json — and it silently

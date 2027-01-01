@@ -3,6 +3,7 @@ import type { SettingDefinitionPage, SettingDefinitionRender } from 'obsidian';
 import { getErrorMessage } from '../../utils/error-utils';
 import { t } from '../../i18n';
 import { localRagModeOf, localRagProviderOf } from '../../api/feature-routing';
+import { DEFAULT_RAG_MAX_FILE_SIZE_KB } from '../../types/settings';
 import type { SettingsContext } from './context';
 import type { SettingWriter } from './writer-types';
 
@@ -77,6 +78,59 @@ export function vaultIndexPage(ctx: SettingsContext): SettingDefinitionPage {
 							key: 'ragIndexing.excludeFolders',
 							placeholder: t('settings.rag.excludeFoldersPlaceholder'),
 							rows: 4,
+						},
+					},
+					{
+						name: t('settings.rag.includeFoldersName'),
+						desc: t('settings.rag.includeFoldersDesc'),
+						visible: () => isLocalRag(ctx),
+						control: {
+							type: 'textarea',
+							key: 'ragIndexing.includeFolders',
+							placeholder: t('settings.rag.includeFoldersPlaceholder'),
+							rows: 3,
+						},
+					},
+					{
+						name: t('settings.rag.excludePatternsName'),
+						desc: t('settings.rag.excludePatternsDesc'),
+						visible: () => isLocalRag(ctx),
+						control: {
+							type: 'textarea',
+							key: 'ragIndexing.excludePatterns',
+							placeholder: t('settings.rag.excludePatternsPlaceholder'),
+							rows: 3,
+						},
+					},
+					{
+						name: t('settings.rag.excludeTagsName'),
+						desc: t('settings.rag.excludeTagsDesc'),
+						visible: () => isLocalRag(ctx),
+						control: {
+							type: 'textarea',
+							key: 'ragIndexing.excludeTags',
+							placeholder: t('settings.rag.excludeTagsPlaceholder'),
+							rows: 2,
+						},
+					},
+					{
+						name: t('settings.rag.maxFileSizeKBName'),
+						desc: t('settings.rag.maxFileSizeKBDesc'),
+						visible: () => isLocalRag(ctx),
+						control: {
+							type: 'text',
+							key: 'ragIndexing.maxFileSizeKB',
+							placeholder: String(DEFAULT_RAG_MAX_FILE_SIZE_KB),
+							validate: (value: string) => {
+								const cleaned = value.trim().replace(/[,\s_]/g, '');
+								if (!cleaned) return undefined;
+								if (!/^\d+$/.test(cleaned)) return t('settings.rag.maxFileSizeKBError');
+								const parsed = Number.parseInt(cleaned, 10);
+								if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100_000) {
+									return t('settings.rag.maxFileSizeKBError');
+								}
+								return undefined;
+							},
 						},
 					},
 				],
@@ -363,6 +417,55 @@ export const RAG_WRITERS: Record<string, SettingWriter> = {
 			.split('\n')
 			.map((f) => f.trim())
 			.filter((f) => f.length > 0 && !systemFoldersList.includes(f));
+		return { needsUpdate: false };
+	},
+
+	'ragIndexing.includeFolders': async (plugin, _key, value) => {
+		if (typeof value !== 'string') return { needsUpdate: false };
+		const systemFoldersList = [plugin.settings.historyFolder, plugin.app.vault.configDir];
+		plugin.settings.ragIndexing.includeFolders = value
+			.split('\n')
+			.map((f) => f.trim())
+			.filter((f) => f.length > 0 && !systemFoldersList.includes(f));
+		return { needsUpdate: false };
+	},
+
+	'ragIndexing.excludePatterns': async (plugin, _key, value) => {
+		if (typeof value !== 'string') return { needsUpdate: false };
+		plugin.settings.ragIndexing.excludePatterns = value
+			.split('\n')
+			.map((p) => p.trim())
+			.filter((p) => p.length > 0);
+		return { needsUpdate: false };
+	},
+
+	'ragIndexing.excludeTags': async (plugin, _key, value) => {
+		if (typeof value !== 'string') return { needsUpdate: false };
+		plugin.settings.ragIndexing.excludeTags = value
+			.split('\n')
+			.map((tag) => tag.trim())
+			.filter((tag) => tag.length > 0);
+		return { needsUpdate: false };
+	},
+
+	'ragIndexing.maxFileSizeKB': async (plugin, _key, value) => {
+		if (typeof value === 'number') {
+			if (Number.isFinite(value) && value >= 0 && value <= 100_000) {
+				plugin.settings.ragIndexing.maxFileSizeKB = Math.floor(value);
+			}
+			return { needsUpdate: false };
+		}
+		if (typeof value !== 'string') return { needsUpdate: false };
+		const cleaned = value.trim().replace(/[,\s_]/g, '');
+		if (!cleaned) {
+			plugin.settings.ragIndexing.maxFileSizeKB = DEFAULT_RAG_MAX_FILE_SIZE_KB;
+			return { needsUpdate: false };
+		}
+		if (!/^\d+$/.test(cleaned)) return { needsUpdate: false };
+		const parsed = Number.parseInt(cleaned, 10);
+		if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 100_000) {
+			plugin.settings.ragIndexing.maxFileSizeKB = parsed;
+		}
 		return { needsUpdate: false };
 	},
 };

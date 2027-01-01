@@ -966,6 +966,21 @@ export const zhTW: Partial<Record<TranslationKey, string>> = {
 	'settings.rag.excludeFoldersName': '排除資料夾',
 	'settings.rag.excludeFoldersDesc': '每行一個資料夾路徑。{folders} 一律會被排除，無需列出。',
 	'settings.rag.excludeFoldersPlaceholder': '資料夾/子資料夾',
+	'settings.rag.includeFoldersName': '僅索引資料夾（白名單）',
+	'settings.rag.includeFoldersDesc':
+		'選填，每行一個資料夾路徑。留空表示索引整個儲存庫；排除規則優先於白名單。僅影響索引，不影響對話工具讀取筆記。',
+	'settings.rag.includeFoldersPlaceholder': '留空表示索引整個儲存庫',
+	'settings.rag.excludePatternsName': '排除檔名 / 路徑規則',
+	'settings.rag.excludePatternsDesc':
+		'每行一條萬用字元或後綴（例如 *.univer.md、*.excalidraw.md、drafts/**）。僅影響索引；修改後點一次「同步索引」即可清除舊片段。',
+	'settings.rag.excludePatternsPlaceholder': '*.univer.md\n*.excalidraw.md\n*.canvas.md',
+	'settings.rag.excludeTagsName': '排除標籤',
+	'settings.rag.excludeTagsDesc':
+		'每行一個標籤（例如 #archive），同時比對 Frontmatter 與內文標籤（含子標籤）。Frontmatter 含 rag: false 的筆記也會自動略過。',
+	'settings.rag.excludeTagsPlaceholder': '#archive\n#clippings',
+	'settings.rag.maxFileSizeKBName': '單篇筆記大小上限（KB）',
+	'settings.rag.maxFileSizeKBDesc': '略過超過此大小的筆記以避免索引大型資料傾印（預設 200 KB）。填 0 表示不限制。',
+	'settings.rag.maxFileSizeKBError': '請輸入 0（不限制）或 1 至 100,000 之間的整數。',
 	'settings.rag.summaryOn': '開啟 · {count} 個檔案',
 	'settings.rag.summaryOff': '關閉',
 	'settings.tools.presetName': '預設集',

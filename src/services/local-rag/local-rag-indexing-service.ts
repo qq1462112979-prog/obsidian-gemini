@@ -8,7 +8,7 @@
  * model selects hybrid BM25 + OpenAI-compatible embeddings mode.
  */
 
-import { normalizePath, type TFile } from 'obsidian';
+import { type TFile } from 'obsidian';
 import type { ObsidianGemini } from '../../types/plugin';
 import { featureModel, localRagProviderOf, type LocalRagProvider } from '../../api/feature-routing';
 import { DEFAULT_OPENAI_BASE_URL } from '../../api/providers/openai/config';
@@ -18,7 +18,6 @@ import {
 	createOpenCodeSessionId,
 	normalizeOpenCodeBaseUrl,
 } from '../../api/providers/opencode/config';
-import { isPathInFolder } from '../../utils/file-utils';
 import { getRawErrorMessage } from '../../utils/error-utils';
 import type { IndexProgress, IndexResult } from '../rag-types';
 import { stateFolderPath } from '../state-folder';
@@ -31,12 +30,9 @@ import type {
 	LocalRagStats,
 } from './local-rag-engine';
 import type { EmbeddingConfig } from './embeddings';
+import { isRagMetadataEligible, isRagPathEligible, resolveMaxIndexableChars } from './rag-filter';
 
 export const LOCAL_RAG_INDEX_FILE = 'local-rag-index.json';
-/** Compound Markdown extensions used by Obsidian spreadsheet/drawing plugins that store opaque JSON blobs. */
-const EXCLUDED_NON_PROSE_SUFFIXES = ['.univer.md', '.excalidraw.md', '.canvas.md'] as const;
-/** Upper bound for single-note text length indexed by Local RAG (~200 KB of prose) to block giant data dumps. */
-const MAX_INDEXABLE_NOTE_CHARS = 200_000;
 const MODIFY_DEBOUNCE_MS = 3000;
 const PERSIST_DEBOUNCE_MS = 2000;
 
@@ -246,7 +242,7 @@ export class LocalRagIndexingService {
 			throw new Error('Local RAG indexing service is not ready');
 		}
 
-		const files = this.plugin.app.vault.getMarkdownFiles().filter((file) => this.isEligiblePath(file.path));
+		const files = this.plugin.app.vault.getMarkdownFiles().filter((file) => this.isEligibleFile(file));
 		const currentPaths = new Set(files.map((file) => file.path));
 		let changed = false;
 
@@ -259,6 +255,7 @@ export class LocalRagIndexingService {
 			}
 		}
 
+		const maxChars = resolveMaxIndexableChars(this.plugin.settings.ragIndexing.maxFileSizeKB);
 		const total = files.length;
 		let current = 0;
 		for (const file of files) {
@@ -266,9 +263,9 @@ export class LocalRagIndexingService {
 			progressCallback?.({ current, total, currentFile: file.path });
 			try {
 				const content = await this.plugin.app.vault.read(file);
-				if (content.length > MAX_INDEXABLE_NOTE_CHARS) {
+				if (content.length > maxChars) {
 					this.plugin.logger.warn(
-						`Local RAG: skipping oversized file ${file.path} (${content.length} chars > ${MAX_INDEXABLE_NOTE_CHARS})`
+						`Local RAG: skipping oversized file ${file.path} (${content.length} chars > ${maxChars})`
 					);
 					if (this.engine.removeFile(file.path)) {
 						this.knownPaths.delete(file.path);
@@ -339,7 +336,8 @@ export class LocalRagIndexingService {
 	}
 
 	onFileModify(file: TFile): void {
-		if (!this.plugin.settings.ragIndexing.autoSync || !this.isReady() || !this.isEligiblePath(file.path)) return;
+		if (!this.plugin.settings.ragIndexing.autoSync || !this.isReady()) return;
+		if (!this.knownPaths.has(file.path) && !this.isEligiblePath(file.path)) return;
 		const existing = this.modifyTimers.get(file.path);
 		if (existing !== undefined) {
 			window.clearTimeout(existing);
@@ -396,11 +394,18 @@ export class LocalRagIndexingService {
 
 	private async upsertFile(file: TFile): Promise<void> {
 		if (!this.plugin.settings.ragIndexing.autoSync || !this.isReady() || !this.engine) return;
-		if (!this.isEligiblePath(file.path)) return;
+		if (!this.isEligibleFile(file)) {
+			if (this.engine.removeFile(file.path)) {
+				this.knownPaths.delete(file.path);
+				this.schedulePersist();
+			}
+			return;
+		}
 		const content = await this.plugin.app.vault.read(file);
-		if (content.length > MAX_INDEXABLE_NOTE_CHARS) {
+		const maxChars = resolveMaxIndexableChars(this.plugin.settings.ragIndexing.maxFileSizeKB);
+		if (content.length > maxChars) {
 			this.plugin.logger.warn(
-				`Local RAG: skipping oversized file ${file.path} (${content.length} chars > ${MAX_INDEXABLE_NOTE_CHARS})`
+				`Local RAG: skipping oversized file ${file.path} (${content.length} chars > ${maxChars})`
 			);
 			if (this.engine.removeFile(file.path)) {
 				this.knownPaths.delete(file.path);
@@ -452,18 +457,18 @@ export class LocalRagIndexingService {
 	}
 
 	private isEligiblePath(filePath: string): boolean {
-		const lowerPath = filePath.toLowerCase();
-		if (!lowerPath.endsWith('.md')) return false;
-		if (EXCLUDED_NON_PROSE_SUFFIXES.some((suffix) => lowerPath.endsWith(suffix))) return false;
 		const settings = this.plugin.settings;
-		const configDir = this.plugin.app.vault.configDir;
-		if (configDir && isPathInFolder(filePath, configDir)) return false;
-		if (settings.historyFolder && isPathInFolder(filePath, normalizePath(settings.historyFolder))) return false;
-		for (const folder of settings.ragIndexing.excludeFolders ?? []) {
-			const trimmed = folder.trim();
-			if (trimmed && isPathInFolder(filePath, normalizePath(trimmed))) return false;
-		}
-		return true;
+		return isRagPathEligible(filePath, {
+			configDir: this.plugin.app.vault.configDir,
+			historyFolder: settings.historyFolder,
+			ragIndexing: settings.ragIndexing,
+		});
+	}
+
+	private isEligibleFile(file: TFile): boolean {
+		if (!this.isEligiblePath(file.path)) return false;
+		const cache = this.plugin.app.metadataCache?.getFileCache?.(file);
+		return isRagMetadataEligible(cache, this.plugin.settings.ragIndexing.excludeTags);
 	}
 
 	private rebuildKnownPaths(): void {

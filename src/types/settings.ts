@@ -6,12 +6,25 @@ import type { MCPServerConfig } from '../mcp/types';
 export type WebSearchEngine = 'gemini' | 'tavily' | 'duckduckgo' | 'none';
 export const DEFAULT_WEB_SEARCH_ENGINE: WebSearchEngine = 'gemini';
 
+/** Default filename/path glob patterns skipped by Local RAG indexing (non-prose plugin dumps). */
+export const DEFAULT_RAG_EXCLUDE_PATTERNS: readonly string[] = ['*.univer.md', '*.excalidraw.md', '*.canvas.md'];
+/** Default maximum single-note size in KB indexed by Local RAG (0 = unlimited). */
+export const DEFAULT_RAG_MAX_FILE_SIZE_KB = 200;
+
 export interface RagIndexingSettings {
 	enabled: boolean;
 	fileSearchStoreName: string | null;
 	excludeFolders: string[];
 	autoSync: boolean;
 	includeAttachments: boolean;
+	/** Optional whitelist folders for Local RAG (empty = index entire vault; exclusions take priority). */
+	includeFolders?: string[];
+	/** Glob/suffix patterns excluded from Local RAG indexing (defaults to non-prose plugin dumps). */
+	excludePatterns?: string[];
+	/** Tags excluded from Local RAG indexing (matches frontmatter tags and inline #tags). */
+	excludeTags?: string[];
+	/** Maximum single-note size in KB for Local RAG indexing (default 200; 0 = unlimited). */
+	maxFileSizeKB?: number;
 }
 
 export interface ObsidianGeminiSettings {

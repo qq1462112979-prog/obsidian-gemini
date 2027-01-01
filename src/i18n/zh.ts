@@ -982,6 +982,22 @@ export const zh: Partial<Record<TranslationKey, string>> = {
 	'settings.rag.excludeFoldersName': '排除文件夹',
 	'settings.rag.excludeFoldersDesc': '每行一个文件夹路径。{folders} 始终会被排除，无需列出。',
 	'settings.rag.excludeFoldersPlaceholder': 'folder/subfolder',
+	'settings.rag.includeFoldersName': '仅索引目录（白名单）',
+	'settings.rag.includeFoldersDesc':
+		'可选，每行一个目录路径。留空表示索引全库；排除规则优先级高于白名单。仅影响索引，不影响对话工具读取笔记。',
+	'settings.rag.includeFoldersPlaceholder': '留空表示索引整个仓库',
+	'settings.rag.excludePatternsName': '排除文件名 / 路径规则',
+	'settings.rag.excludePatternsDesc':
+		'每行一条通配符或后缀（如 *.univer.md、*.excalidraw.md、drafts/**）。仅影响索引；修改后点一次「同步索引」即可清掉旧分块。',
+	'settings.rag.excludePatternsPlaceholder': '*.univer.md\n*.excalidraw.md\n*.canvas.md',
+	'settings.rag.excludeTagsName': '排除标签',
+	'settings.rag.excludeTagsDesc':
+		'每行一个标签（如 #archive），同时匹配 Frontmatter 与正文标签（含子标签）。Frontmatter 含 rag: false 的笔记也会自动跳过。',
+	'settings.rag.excludeTagsPlaceholder': '#archive\n#clippings',
+	'settings.rag.maxFileSizeKBName': '单篇笔记大小上限（KB）',
+	'settings.rag.maxFileSizeKBDesc':
+		'跳过超过此大小的笔记以避免把超大表格或日志塞进索引（默认 200 KB）。填 0 表示不限制。',
+	'settings.rag.maxFileSizeKBError': '请输入 0（不限制）或 1 至 100,000 之间的整数。',
 	'settings.rag.summaryOn': '开启 · {count} 个文件',
 	'settings.rag.summaryOff': '关闭',
 	'settings.rag.localPrivacyNotice':
