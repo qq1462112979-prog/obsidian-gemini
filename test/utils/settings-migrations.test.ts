@@ -67,7 +67,7 @@ describe('migrateToFeatureRouting', () => {
 		expect(settings.features.rewrite.provider).toBe('ollama');
 		expect(settings.features.webSearch.provider).toBe('none');
 		expect(settings.features.deepResearch.provider).toBe('none');
-		expect(settings.features.rag.provider).toBe('none');
+		expect(settings.features.rag.provider).toBe('ollama');
 		expect(settings.features.imageGen.provider).toBe('none');
 	});
 
@@ -101,7 +101,7 @@ describe('migrateToFeatureRouting', () => {
 		const settings = makeSettings();
 		migrateToFeatureRouting(settings, {
 			provider: 'gemini',
-			providerOverrides: { rag: 'ollama' },
+			providerOverrides: { rag: 'anthropic' },
 		});
 
 		expect(settings.features.rag.provider).toBe('none');

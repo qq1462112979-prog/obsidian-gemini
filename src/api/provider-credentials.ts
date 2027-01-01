@@ -27,6 +27,8 @@ export function apiKeySecretNameFor(settings: ObsidianGeminiSettings, provider: 
 			return settings.anthropicApiKeySecretName;
 		case 'openrouter':
 			return settings.openrouterApiKeySecretName;
+		case 'opencode':
+			return settings.opencodeApiKeySecretName;
 		case 'ollama':
 			// Optional: only Ollama Cloud (ollama.com) needs a key (#1764). This
 			// used to fall through to Gemini's secret name (#1757).

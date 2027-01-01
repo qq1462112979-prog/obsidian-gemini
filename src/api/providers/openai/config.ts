@@ -19,4 +19,6 @@ export interface OpenAIClientConfig {
 	model?: string;
 	/** Extra headers sent on every request (OpenRouter's app-attribution headers). */
 	defaultHeaders?: Record<string, string>;
+	/** Force the CORS-free streaming Node fetch even for api.openai.com. */
+	useProxyFetch?: boolean;
 }

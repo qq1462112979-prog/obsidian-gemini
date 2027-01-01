@@ -130,9 +130,9 @@ describe('SETTING_WRITERS: defaultProvider', () => {
 		// chat/summary/completions/rewrite: ollama supports them -> moved.
 		expect(plugin.settings.features.chat.provider).toBe('ollama');
 		expect(plugin.settings.features.summary.provider).toBe('ollama');
-		// webSearch/deepResearch/rag/imageGen: ollama does not support them -> left alone (still gemini).
+		// webSearch/deepResearch/imageGen: ollama does not support them -> left alone (still gemini).
 		expect(plugin.settings.features.webSearch.provider).toBe('gemini');
-		expect(plugin.settings.features.rag.provider).toBe('gemini');
+		expect(plugin.settings.features.rag.provider).toBe('ollama');
 		expect(result.needsUpdate).toBe(true);
 	});
 

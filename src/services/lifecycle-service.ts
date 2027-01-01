@@ -29,6 +29,7 @@ import { DeepResearchService } from './deep-research';
 import { ImageGeneration } from './image-generation';
 import { SelectionActionService } from './selection-action-service';
 import { RagIndexingService } from './rag-indexing';
+import { LocalRagIndexingService } from './local-rag/local-rag-indexing-service';
 import { FolderInitializer } from './folder-initializer';
 import { UpdateNotificationModal } from '../ui/update-notification-modal';
 import { BackgroundTaskManager } from './background-task-manager';
@@ -36,6 +37,8 @@ import { BackgroundStatusBar } from './background-status-bar';
 import { ScheduledTaskManager } from './scheduled-task-manager';
 import { HookManager } from './hook-manager';
 import { featureStatus } from '../api/provider-status';
+import { localRagProviderOf, ragUsesGeminiFileSearch } from '../api/feature-routing';
+import { withTimeout } from '../utils/timeout';
 
 import agentsMemoryTemplateContent from '../../prompts/agentsMemoryTemplate.hbs';
 
@@ -177,7 +180,7 @@ export class LifecycleService {
 
 		// Initialize RAG indexing now that metadata cache is ready
 		// (deferred from setup if layout wasn't ready)
-		if (!plugin.ragIndexing && plugin.settings.ragIndexing.enabled) {
+		if (!plugin.ragIndexing && !plugin.localRagIndexing && plugin.settings.ragIndexing.enabled) {
 			await this.initializeRagIndexing();
 		}
 
@@ -254,10 +257,12 @@ export class LifecycleService {
 			plugin.mcpManager = null;
 		}
 
-		// Clean up RAG indexing service — unregister tools, then destroy
-		if (plugin.ragIndexing) {
+		// Clean up RAG indexing services — unregister tools, then destroy both variants
+		if (plugin.ragIndexing || plugin.localRagIndexing) {
 			const rag = plugin.ragIndexing;
+			const localRag = plugin.localRagIndexing;
 			plugin.ragIndexing = null;
+			plugin.localRagIndexing = null;
 
 			try {
 				const { getRagTools } = await import('../tools/rag-search-tool');
@@ -269,9 +274,14 @@ export class LifecycleService {
 				plugin.logger.error('Error unregistering RAG tools:', error);
 			}
 			try {
-				await rag.destroy();
+				if (rag) await rag.destroy();
 			} catch (error) {
 				plugin.logger.error('Error destroying RAG indexing service:', error);
+			}
+			try {
+				if (localRag) await localRag.destroy();
+			} catch (error) {
+				plugin.logger.error('Error destroying local RAG indexing service:', error);
 			}
 		}
 
@@ -283,27 +293,38 @@ export class LifecycleService {
 	}
 
 	/**
-	 * Initialize or re-initialize RAG indexing service.
+	 * Initialize or re-initialize the RAG indexing service.
 	 * Should only be called when workspace layout is ready.
+	 *
+	 * Gemini routes use the cloud Google File Search service (`ragIndexing`);
+	 * OpenCode/OpenAI/Ollama routes use the local BM25/hybrid engine
+	 * (`localRagIndexing`).
 	 */
 	async initializeRagIndexing(): Promise<void> {
 		const plugin = this.plugin;
+		const useLocalRag = localRagProviderOf(plugin.settings) !== null;
+		const useGeminiRag = ragUsesGeminiFileSearch(plugin.settings);
 
-		// RAG needs a provider with a cloud file-search store. Only Gemini has one,
-		// so a local-only configuration leaves it off unless the user explicitly
-		// routes the `rag` feature to a connected Gemini.
-		if (featureStatus(plugin, 'rag') !== 'ok') {
+		// RAG needs a supported route (Gemini File Search, or a local RAG provider).
+		if (featureStatus(plugin, 'rag') !== 'ok' || (!useLocalRag && !useGeminiRag)) {
 			await this.disposeRagIndexing();
+			await this.disposeLocalRagIndexing();
 			return;
 		}
 
 		if (plugin.settings.ragIndexing.enabled) {
 			// Clean up existing instance if re-initializing
 			await this.disposeRagIndexing();
+			await this.disposeLocalRagIndexing();
 
 			try {
-				plugin.ragIndexing = new RagIndexingService(plugin);
-				await plugin.ragIndexing.initialize();
+				if (useLocalRag) {
+					plugin.localRagIndexing = new LocalRagIndexingService(plugin);
+					await plugin.localRagIndexing.initialize();
+				} else {
+					plugin.ragIndexing = new RagIndexingService(plugin);
+					await withTimeout(plugin.ragIndexing.initialize(), 15000, 'Gemini RAG initialization');
+				}
 
 				// Register RAG search tools
 				const { getRagTools } = await import('../tools/rag-search-tool');
@@ -320,29 +341,33 @@ export class LifecycleService {
 					this.ragListenersRegistered = true;
 					plugin.registerEvent(
 						plugin.app.vault.on('create', (file) => {
-							if (file instanceof TFile && plugin.ragIndexing) {
-								plugin.ragIndexing.onFileCreate(file);
+							if (file instanceof TFile) {
+								if (plugin.ragIndexing) plugin.ragIndexing.onFileCreate(file);
+								if (plugin.localRagIndexing) plugin.localRagIndexing.onFileCreate(file);
 							}
 						})
 					);
 					plugin.registerEvent(
 						plugin.app.vault.on('modify', (file) => {
-							if (file instanceof TFile && plugin.ragIndexing) {
-								plugin.ragIndexing.onFileModify(file);
+							if (file instanceof TFile) {
+								if (plugin.ragIndexing) plugin.ragIndexing.onFileModify(file);
+								if (plugin.localRagIndexing) plugin.localRagIndexing.onFileModify(file);
 							}
 						})
 					);
 					plugin.registerEvent(
 						plugin.app.vault.on('delete', (file) => {
-							if (file instanceof TFile && plugin.ragIndexing) {
-								plugin.ragIndexing.onFileDelete(file);
+							if (file instanceof TFile) {
+								if (plugin.ragIndexing) plugin.ragIndexing.onFileDelete(file);
+								if (plugin.localRagIndexing) plugin.localRagIndexing.onFileDelete(file);
 							}
 						})
 					);
 					plugin.registerEvent(
 						plugin.app.vault.on('rename', (file, oldPath) => {
-							if (file instanceof TFile && plugin.ragIndexing) {
-								plugin.ragIndexing.onFileRename(file, oldPath);
+							if (file instanceof TFile) {
+								if (plugin.ragIndexing) plugin.ragIndexing.onFileRename(file, oldPath);
+								if (plugin.localRagIndexing) plugin.localRagIndexing.onFileRename(file, oldPath);
 							}
 						})
 					);
@@ -355,15 +380,20 @@ export class LifecycleService {
 					await plugin.ragIndexing.destroy().catch(() => {});
 					plugin.ragIndexing = null;
 				}
+				if (plugin.localRagIndexing) {
+					await plugin.localRagIndexing.destroy().catch(() => {});
+					plugin.localRagIndexing = null;
+				}
 			}
-		} else if (plugin.ragIndexing) {
-			// RAG was disabled - clean up
+		} else {
+			// RAG was disabled - clean up both variants
 			await this.disposeRagIndexing();
+			await this.disposeLocalRagIndexing();
 		}
 	}
 
 	/**
-	 * Unregister RAG search tools and tear down the indexing service.
+	 * Unregister RAG search tools and tear down the Gemini File Search service.
 	 * No-op when RAG indexing was never initialized.
 	 */
 	private async disposeRagIndexing(): Promise<void> {
@@ -376,6 +406,19 @@ export class LifecycleService {
 		}
 		await plugin.ragIndexing.destroy();
 		plugin.ragIndexing = null;
+	}
+
+	/** Unregister RAG search tools and tear down the local RAG engine service. */
+	private async disposeLocalRagIndexing(): Promise<void> {
+		const plugin = this.plugin;
+		if (!plugin.localRagIndexing) return;
+
+		const { getRagTools } = await import('../tools/rag-search-tool');
+		for (const tool of getRagTools()) {
+			plugin.toolRegistry?.unregisterTool(tool.name);
+		}
+		await plugin.localRagIndexing.destroy();
+		plugin.localRagIndexing = null;
 	}
 
 	/**
@@ -444,8 +487,9 @@ export class LifecycleService {
 		plugin.modelManager = new ModelManager(plugin);
 		await plugin.modelManager.initialize();
 
-		// Sync global model list and fix any stale settings before later startup steps read them
-		await this.syncModels();
+		// Reconcile stale model selections in the background so startup never
+		// blocks plugin loading on a second round of remote /models requests.
+		void this.syncModels();
 	}
 
 	/**
@@ -542,9 +586,11 @@ export class LifecycleService {
 		// Selection actions
 		plugin.selectionActionService = new SelectionActionService(plugin);
 
-		// RAG indexing (deferred to onLayoutReady if layout not ready)
+		// RAG indexing (deferred to onLayoutReady if layout not ready).
+		// Fire-and-forget when layout is already ready so enabling the plugin in
+		// Settings never blocks onload() on cloud File Search network calls.
 		if (plugin.app.workspace.layoutReady) {
-			await this.initializeRagIndexing();
+			void this.initializeRagIndexing();
 		}
 	}
 

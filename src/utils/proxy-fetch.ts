@@ -119,6 +119,364 @@ async function extractRequestBody(request: Request): Promise<string | ArrayBuffe
 }
 
 /**
+ * Minimal shapes for the desktop Electron `http`/`https` modules, loaded via
+ * the runtime `require` so no Node built-in is pulled into the mobile bundle.
+ */
+interface NodeIncomingMessage {
+	statusCode?: number;
+	statusMessage?: string;
+	headers: Record<string, string | string[] | undefined>;
+	on(event: string, listener: (...args: unknown[]) => void): void;
+	once(event: string, listener: (...args: unknown[]) => void): void;
+	removeListener(event: string, listener: (...args: unknown[]) => void): void;
+	resume(): void;
+	destroy(error?: Error): void;
+}
+
+interface NodeClientRequest {
+	on(event: string, listener: (...args: unknown[]) => void): void;
+	once(event: string, listener: (...args: unknown[]) => void): void;
+	removeListener(event: string, listener: (...args: unknown[]) => void): void;
+	setTimeout?(msecs: number, callback?: () => void): void;
+	write(chunk: string | Uint8Array): void;
+	end(): void;
+	destroy(error?: Error): void;
+}
+
+interface NodeRequestOptions {
+	method?: string;
+	headers?: Record<string, string>;
+}
+
+interface NodeHttpModule {
+	request(
+		url: URL,
+		options: NodeRequestOptions,
+		callback: (res: NodeIncomingMessage) => void
+	): NodeClientRequest;
+}
+
+function getNodeRequire(): ((id: string) => unknown) | null {
+	const g = window as { require?: (id: string) => unknown };
+	return typeof g.require === 'function' ? g.require : null;
+}
+
+function loadNodeHttpModules(): { http: NodeHttpModule; https: NodeHttpModule } | null {
+	const nodeRequire = getNodeRequire();
+	if (!nodeRequire) return null;
+	try {
+		const http = nodeRequire('http') as NodeHttpModule;
+		const https = nodeRequire('https') as NodeHttpModule;
+		if (typeof http?.request !== 'function' || typeof https?.request !== 'function') return null;
+		return { http, https };
+	} catch {
+		return null;
+	}
+}
+
+function createAbortError(): Error {
+	const error = new Error('The operation was aborted.');
+	error.name = 'AbortError';
+	return error;
+}
+
+async function normalizeNodeBody(body: unknown): Promise<string | Uint8Array | undefined> {
+	if (body === undefined || body === null) return undefined;
+	if (typeof body === 'string') return body;
+	if (body instanceof ArrayBuffer) return new Uint8Array(body);
+	if (ArrayBuffer.isView(body)) {
+		return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+	}
+	if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) {
+		return body.toString();
+	}
+	if (typeof Blob !== 'undefined' && body instanceof Blob) {
+		return new Uint8Array(await body.arrayBuffer());
+	}
+	try {
+		return JSON.stringify(body);
+	} catch {
+		// eslint-disable-next-line @typescript-eslint/no-base-to-string -- last-resort coercion of an exotic BodyInit after JSON.stringify threw
+		return String(body);
+	}
+}
+
+const NODE_HEADER_TIMEOUT_MS = 10000;
+
+async function nodeRequest(
+	modules: { http: NodeHttpModule; https: NodeHttpModule },
+	url: URL,
+	method: string,
+	headers: Record<string, string>,
+	body: string | Uint8Array | undefined,
+	signal: AbortSignal | null | undefined,
+	redirectsLeft: number
+): Promise<Response> {
+	if (signal?.aborted) throw createAbortError();
+	if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+		throw new TypeError(`Unsupported redirect protocol: ${url.protocol}`);
+	}
+	const module = url.protocol === 'https:' ? modules.https : modules.http;
+
+	return new Promise<Response>((resolve, reject) => {
+		let settled = false;
+		let response: NodeIncomingMessage | undefined;
+		let request: NodeClientRequest | undefined;
+		let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+		let cleanedUp = false;
+		let headerTimer: number | null = null;
+
+		const clearHeaderTimer = () => {
+			if (headerTimer !== null) {
+				window.clearTimeout(headerTimer);
+				headerTimer = null;
+			}
+		};
+
+		const cleanup = () => {
+			clearHeaderTimer();
+			if (cleanedUp) return;
+			cleanedUp = true;
+			signal?.removeEventListener('abort', onAbort);
+		};
+
+		const onAbort = () => {
+			const error = createAbortError();
+			if (streamController) {
+				try {
+					streamController.error(error);
+				} catch {
+					// Stream may already be closed.
+				}
+			}
+			response?.destroy(error);
+			request?.destroy(error);
+			cleanup();
+			if (!settled) {
+				settled = true;
+				reject(error);
+			}
+		};
+
+		const requestHeaders = { ...headers };
+		if (body !== undefined) {
+			const hasLength = Object.keys(requestHeaders).some((key) => key.toLowerCase() === 'content-length');
+			if (!hasLength) {
+				requestHeaders['Content-Length'] = String(
+					typeof body === 'string' ? new TextEncoder().encode(body).length : body.byteLength
+				);
+			}
+		}
+
+		request = module.request(url, { method, headers: requestHeaders }, (res) => {
+			clearHeaderTimer();
+			response = res;
+			const status = res.statusCode ?? 0;
+			const location = res.headers.location;
+			const redirectLocation = Array.isArray(location) ? location[0] : location;
+			if ([301, 302, 303, 307, 308].includes(status) && redirectLocation) {
+				res.resume();
+				cleanup();
+				if (redirectsLeft <= 0) {
+					if (!settled) {
+						settled = true;
+						reject(new TypeError('Too many redirects'));
+					}
+					return;
+				}
+				const nextUrl = new URL(redirectLocation, url);
+				const nextMethod =
+					status === 303 || ((status === 301 || status === 302) && method !== 'GET' && method !== 'HEAD')
+						? 'GET'
+						: method;
+				const nextBody = nextMethod === method ? body : undefined;
+				const nextHeaders = { ...headers };
+				if (nextUrl.origin !== url.origin) {
+					for (const key of Object.keys(nextHeaders)) {
+						const lower = key.toLowerCase();
+						if (lower === 'authorization' || lower === 'x-api-key' || lower === 'cookie') {
+							delete nextHeaders[key];
+						}
+					}
+				}
+				if (nextBody === undefined) {
+					for (const key of Object.keys(nextHeaders)) {
+						if (key.toLowerCase() === 'content-length' || key.toLowerCase() === 'content-type') {
+							delete nextHeaders[key];
+						}
+					}
+				}
+				if (!settled) {
+					settled = true;
+					nodeRequest(modules, nextUrl, nextMethod, nextHeaders, nextBody, signal, redirectsLeft - 1).then(
+						resolve,
+						reject
+					);
+				}
+				return;
+			}
+
+			const responseHeaders = new Headers();
+			for (const [key, value] of Object.entries(res.headers)) {
+				if (value === undefined) continue;
+				if (Array.isArray(value)) {
+					for (const item of value) responseHeaders.append(key, item);
+				} else {
+					responseHeaders.set(key, value);
+				}
+			}
+
+			if (!settled) {
+				settled = true;
+				const hasNullBody = method === 'HEAD' || status === 204 || status === 205 || status === 304;
+				if (hasNullBody) {
+					res.resume();
+					cleanup();
+					resolve(
+						new Response(null, {
+							status,
+							statusText: res.statusMessage ?? '',
+							headers: responseHeaders,
+						})
+					);
+					return;
+				}
+
+				const stream = new ReadableStream<Uint8Array>({
+					start(controller) {
+						streamController = controller;
+						res.on('data', (chunk: unknown) => {
+							try {
+								controller.enqueue(chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk as ArrayBuffer));
+							} catch (error) {
+								controller.error(error);
+							}
+						});
+						res.on('end', () => {
+							cleanup();
+							try {
+								controller.close();
+							} catch {
+								// Already closed/errored.
+							}
+						});
+						res.on('error', (error: unknown) => {
+							cleanup();
+							try {
+								controller.error(error);
+							} catch {
+								// Already closed/errored.
+							}
+						});
+						res.on('aborted', () => {
+							cleanup();
+							try {
+								controller.error(new TypeError('Stream aborted'));
+							} catch {
+								// Already closed/errored.
+							}
+						});
+					},
+					cancel() {
+						res.destroy();
+						cleanup();
+					},
+				});
+
+				resolve(
+					new Response(stream, {
+						status,
+						statusText: res.statusMessage ?? '',
+						headers: responseHeaders,
+					})
+				);
+				return;
+			}
+		});
+
+		request.on('error', (error: unknown) => {
+			cleanup();
+			if (!settled) {
+				settled = true;
+				reject(error instanceof Error ? error : new TypeError(String(error)));
+			}
+		});
+
+		signal?.addEventListener('abort', onAbort, { once: true });
+
+		// Guard against direct TCP hangs (e.g., when a non-TUN system proxy is required)
+		// so streamingProxyFetch can fall back promptly to Electron's proxyFetch.
+		headerTimer = window.setTimeout(() => {
+			if (settled) return;
+			const timeoutError = new TypeError(`Node request timed out after ${NODE_HEADER_TIMEOUT_MS}ms`);
+			request?.destroy(timeoutError);
+			cleanup();
+			settled = true;
+			reject(timeoutError);
+		}, NODE_HEADER_TIMEOUT_MS);
+
+		if (body !== undefined) request.write(body);
+		request.end();
+	});
+}
+
+/**
+ * A fetch implementation that streams responses through Node's `http`/`https`
+ * modules on desktop, bypassing browser CORS entirely. Falls back to
+ * `proxyFetch` (Obsidian's requestUrl) when Node built-ins are unavailable
+ * (mobile) or the URL scheme isn't HTTP(S).
+ */
+export const streamingProxyFetch: typeof fetch = async (input, init) => {
+	let url: string;
+	let mergedHeaders: Record<string, string> = {};
+	let method = 'GET';
+	let rawBody: unknown;
+
+	if (input instanceof Request) {
+		url = input.url;
+		method = input.method;
+		mergedHeaders = headersToObject(input.headers);
+		if (init?.body === undefined) {
+			rawBody = await extractRequestBody(input);
+		}
+	} else {
+		url = input.toString();
+	}
+
+	if (init?.method) method = init.method;
+	if (init?.headers) {
+		mergedHeaders = { ...mergedHeaders, ...headersToObject(init.headers) };
+	}
+	if (init?.body !== undefined) rawBody = init.body;
+
+	const modules = loadNodeHttpModules();
+	let parsedUrl: URL;
+	try {
+		parsedUrl = new URL(url);
+	} catch {
+		if (modules) throw new TypeError(`Invalid URL: ${url}`);
+		return proxyFetch(input, init);
+	}
+	if (!modules || (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:')) {
+		return proxyFetch(input, init);
+	}
+
+	const body = await normalizeNodeBody(rawBody);
+	const context = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+	try {
+		return await nodeRequest(modules, parsedUrl, method.toUpperCase(), mergedHeaders, body, context, 5);
+	} catch (error) {
+		// If the user explicitly aborted, propagate AbortError immediately.
+		if (context?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+			throw error;
+		}
+		// Node's raw http/https ignores Windows/macOS system proxy settings (e.g. Clash/v2ray).
+		// Fall back to Obsidian's requestUrl, which routes through Electron's system proxy stack.
+		return proxyFetch(input, init);
+	}
+};
+
+/**
  * A fetch implementation that uses Obsidian's requestUrl to bypass CORS restrictions.
  * This is designed to be passed to the GoogleGenAI client.
  */

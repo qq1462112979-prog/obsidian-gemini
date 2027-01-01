@@ -14,6 +14,7 @@ import type { ImageGeneration } from '../services/image-generation';
 import type { Logger } from '../utils/logger';
 import type { FileLogWriter } from '../utils/file-log-writer';
 import type { RagIndexingService } from '../services/rag-indexing';
+import type { LocalRagIndexingService } from '../services/local-rag/local-rag-indexing-service';
 import type { SelectionActionService } from '../services/selection-action-service';
 import type { MCPManager } from '../mcp/mcp-manager';
 import type { SkillManager } from '../services/skill-manager';
@@ -66,6 +67,7 @@ declare module './plugin' {
 		logger: Logger;
 		fileLogWriter: FileLogWriter | null;
 		ragIndexing: RagIndexingService | null;
+		localRagIndexing: LocalRagIndexingService | null;
 		selectionActionService: SelectionActionService;
 		mcpManager: MCPManager | null;
 		skillManager: SkillManager;

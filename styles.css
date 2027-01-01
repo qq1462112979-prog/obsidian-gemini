@@ -4546,3 +4546,15 @@ body.theme-dark {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+/* Provider Base URL inputs: wider text box so full inference / Go URLs stay readable. */
+.gemini-base-url-setting .setting-item-control {
+	flex: 1 1 360px;
+	max-width: 480px;
+}
+
+.gemini-base-url-input {
+	width: 100%;
+	min-width: 320px;
+	max-width: 480px;
+}

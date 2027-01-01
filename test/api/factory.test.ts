@@ -11,6 +11,7 @@ const {
 	MockOpenAIClient,
 	MockAnthropicClient,
 	MockOpenRouterClient,
+	MockOpenCodeClient,
 	MockRetryDecorator,
 	MockGeminiPrompts,
 } = vi.hoisted(() => {
@@ -29,6 +30,9 @@ const {
 	const MockOpenRouterClient = vi.fn().mockImplementation(function () {
 		return { generateModelResponse: vi.fn(), generateImage: vi.fn() };
 	});
+	const MockOpenCodeClient = vi.fn().mockImplementation(function () {
+		return { generateModelResponse: vi.fn(), generateImage: vi.fn() };
+	});
 	const MockRetryDecorator = vi.fn().mockImplementation(function (_client: any) {
 		return { _wrappedClient: _client };
 	});
@@ -41,6 +45,7 @@ const {
 		MockOpenAIClient,
 		MockAnthropicClient,
 		MockOpenRouterClient,
+		MockOpenCodeClient,
 		MockRetryDecorator,
 		MockGeminiPrompts,
 	};
@@ -64,6 +69,10 @@ vi.mock('../../src/api/providers/anthropic/client', () => ({
 
 vi.mock('../../src/api/providers/openrouter/client', () => ({
 	OpenRouterClient: MockOpenRouterClient,
+}));
+
+vi.mock('../../src/api/providers/opencode/client', () => ({
+	OpenCodeClient: MockOpenCodeClient,
 }));
 
 vi.mock('../../src/api/retry-decorator', () => ({
@@ -96,11 +105,13 @@ function createMockPlugin(overrides?: { features?: Partial<FeatureRoutes>; setti
 		openaiApiKey: 'sk-test-key',
 		anthropicApiKey: 'sk-ant-test-key',
 		openrouterApiKey: 'sk-or-test-key',
+		opencodeApiKey: 'sk-oc-test-key',
 		settings: {
 			defaultProvider: 'gemini',
 			features: routes(overrides?.features ?? {}),
 			ollamaBaseUrl: 'http://localhost:11434',
 			openaiBaseUrl: 'https://api.openai.com/v1',
+			opencodeBaseUrl: 'https://opencode.ai/inference/openai/v1',
 			...overrides?.settings,
 		},
 		logger: {
@@ -127,6 +138,7 @@ describe('ModelClientFactory', () => {
 			openai: MockOpenAIClient,
 			anthropic: MockAnthropicClient,
 			openrouter: MockOpenRouterClient,
+			opencode: MockOpenCodeClient,
 		};
 
 		it.each(PROVIDER_IDS.map((p) => [p]))("serves chat routed to %s with that provider's own client", (provider) => {

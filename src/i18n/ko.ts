@@ -1055,4 +1055,31 @@ export const ko: Partial<Record<TranslationKey, string>> = {
 	'settings.providers.groupOnProvider': '{provider}의 {group}',
 	'settings.features.modelMissingHelp':
 		'이 제공자에서 {model} 모델을 더 이상 사용할 수 없습니다. 다른 모델을 선택하세요.',
+	'settings.general.providerOptionOpencode': 'OpenCode (클라우드)',
+	'notice.main.noApiKeyOpencode': 'OpenCode API 키가 설정되지 않았습니다. 설정 → Gemini Scribe에서 추가하세요.',
+	'provider.opencode.noModelSelected': '선택된 OpenCode 모델이 없습니다. 설정에서 모델을 선택하세요.',
+	'settings.providers.shortLabel.opencode': 'OpenCode',
+	'settings.features.useCustomModel': '사용자 지정 모델 사용: {model}',
+	'settings.features.embeddingModel': 'Embedding model (optional)',
+	'settings.features.ragLocalOnly': 'Local Full-Text Only (BM25, no API)',
+	'settings.features.ragBm25Summary': 'BM25 local full-text',
+	'settings.features.ragHybridSummary': '{model} (hybrid index)',
+	'settings.rag.localPrivacyNotice':
+		'BM25 mode indexes notes locally with zero network calls. Hybrid mode sends note chunks to your configured embedding endpoint.',
+	'settings.rag.localEnableDesc':
+		'Build a local search index of your notes. Leave the embedding model empty for zero-API BM25 search, or pick an embedding model for hybrid search.',
+	'settings.rag.localSummaryOn': 'On · {files} files · {chunks} chunks',
+	'settings.rag.localStatusEmpty': 'Mode: {mode} · Not yet indexed.',
+	'settings.rag.localStatus': 'Mode: {mode} · {files} files · {chunks} chunks · {vectors} vectors',
+	'settings.rag.localModeBm25': 'BM25 local full-text',
+	'settings.rag.localModeHybrid': 'Hybrid (BM25 + embeddings)',
+	'settings.rag.syncButton': 'Sync',
+	'settings.rag.syncingButton': 'Syncing…',
+	'settings.rag.rebuildButton': 'Rebuild',
+	'settings.rag.clearIndexButton': 'Clear index',
+	'settings.rag.clearingButton': 'Clearing…',
+	'settings.rag.syncResult': 'Synced: {indexed} updated, {skipped} unchanged, {failed} failed.',
+	'settings.rag.indexClearedNotice': 'Local search index cleared.',
+	'settings.providers.opencodeBaseUrlDesc':
+		'기본값: https://opencode.ai/inference/openai/v1. 짧은 플랜 URL(https://opencode.ai/inference 또는 https://opencode.ai/inference/go)은 자동으로 /openai/v1이 추가됩니다.',
 };

@@ -49,7 +49,7 @@ describe('featureProvider', () => {
 	// The privacy-critical case: an unsupported pairing must resolve to null,
 	// never fall back to a provider that does support the feature.
 	it('returns null (never substitutes) for a provider that cannot serve the feature', () => {
-		const s: FeatureRoutingSlice = { features: routes({ rag: { provider: 'ollama', model: '' } }) };
+		const s: FeatureRoutingSlice = { features: routes({ rag: { provider: 'anthropic', model: '' } }) };
 		expect(featureProvider(s, 'rag')).toBeNull();
 	});
 
@@ -154,7 +154,8 @@ describe('sanitizeFeatureRoutes', () => {
 
 	it('seeds a genuinely missing entry to "none" when defaultProvider cannot serve it', () => {
 		const result = sanitizeFeatureRoutes({}, 'ollama');
-		expect(result.rag.provider).toBe('none');
+		expect(result.rag.provider).toBe('ollama');
+		expect(result.imageGen.provider).toBe('none');
 	});
 
 	it('maps an unknown provider id to "none"', () => {
@@ -163,7 +164,7 @@ describe('sanitizeFeatureRoutes', () => {
 	});
 
 	it('maps an unsupported pairing to "none", never to a substitute provider', () => {
-		const result = sanitizeFeatureRoutes({ rag: { provider: 'ollama', model: '' } }, 'gemini');
+		const result = sanitizeFeatureRoutes({ rag: { provider: 'anthropic', model: '' } }, 'gemini');
 		expect(result.rag.provider).toBe('none');
 	});
 

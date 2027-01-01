@@ -56,6 +56,16 @@ export interface ObsidianGeminiSettings {
 	anthropicApiKeySecretName: string;
 	/** SecretStorage key holding the OpenRouter API key, mirroring `apiKeySecretName`. */
 	openrouterApiKeySecretName: string;
+	/** Base URL for the OpenCode inference API (OpenAI-compatible). */
+	opencodeBaseUrl: string;
+	/** SecretStorage key holding the OpenCode API key, mirroring `apiKeySecretName`. */
+	opencodeApiKeySecretName: string;
+	/**
+	 * Persisted last-known model lists for non-Gemini providers, keyed by
+	 * provider id. `endpoint` is a non-secret fingerprint of the base URL and
+	 * key the list was fetched from.
+	 */
+	providerModelCache?: Partial<Record<ModelProvider, { models: GeminiModel[]; endpoint: string; timestamp: number }>>;
 	summaryFrontmatterKey: string;
 	userName: string;
 	chatHistory: boolean;

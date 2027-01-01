@@ -61,7 +61,7 @@ describe('capability matrix', () => {
 		// local implementation would silently enable a broken code path.
 		expect(caps.webSearch).toBe(false);
 		expect(caps.deepResearch).toBe(false);
-		expect(caps.rag).toBe(false);
+		expect(caps.rag).toBe(true);
 		expect(caps.imageGen).toBe(false);
 		expect(caps.maps).toBe(false);
 		expect(caps.requiresApiKey).toBe(false);
@@ -79,7 +79,7 @@ describe('capability matrix', () => {
 		// Provider-specific features not implemented for OpenAI.
 		expect(caps.webSearch).toBe(false);
 		expect(caps.deepResearch).toBe(false);
-		expect(caps.rag).toBe(false);
+		expect(caps.rag).toBe(true);
 		expect(caps.imageGen).toBe(true);
 		expect(caps.maps).toBe(false);
 		expect(caps.requiresApiKey).toBe(true);
@@ -113,9 +113,9 @@ describe('capability matrix', () => {
 
 describe('lookup helpers', () => {
 	it('providersSupporting lists candidates in display order', () => {
-		expect(providersSupporting('chat')).toEqual(['gemini', 'ollama', 'openai', 'anthropic', 'openrouter']);
-		expect(providersSupporting('rag')).toEqual(['gemini']);
-		expect(providersSupporting('imageGen')).toEqual(['gemini', 'openai', 'openrouter']);
+		expect(providersSupporting('chat')).toEqual(['gemini', 'ollama', 'openai', 'anthropic', 'openrouter', 'opencode']);
+		expect(providersSupporting('rag')).toEqual(['gemini', 'ollama', 'openai', 'opencode']);
+		expect(providersSupporting('imageGen')).toEqual(['gemini', 'openai', 'openrouter', 'opencode']);
 		expect(providersSupporting('deepResearch')).toEqual(['gemini']);
 	});
 

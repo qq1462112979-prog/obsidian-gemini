@@ -25,7 +25,7 @@
  * `models.ts` re-exports it for backward compatibility, and `types/features.ts`
  * imports it directly for the same reason.
  */
-export type ModelProvider = 'gemini' | 'ollama' | 'openai' | 'anthropic' | 'openrouter';
+export type ModelProvider = 'gemini' | 'ollama' | 'openai' | 'anthropic' | 'openrouter' | 'opencode';
 
 /**
  * Provider-bound capabilities: served whenever a provider that has them is
@@ -62,7 +62,7 @@ export interface ProviderCapabilities {
 	webSearch: boolean;
 	/** Deep Research managed agent. */
 	deepResearch: boolean;
-	/** Vault semantic search backed by a cloud file-search store. */
+	/** Vault search: Gemini File Search (cloud) or local BM25/hybrid index. */
 	rag: boolean;
 	imageGen: boolean;
 
@@ -130,7 +130,7 @@ export const PROVIDERS: Record<ModelProvider, ProviderDefinition> = {
 			rewrite: true,
 			webSearch: false,
 			deepResearch: false,
-			rag: false,
+			rag: true,
 			imageGen: false,
 			maps: false,
 			nativeTokenCount: false,
@@ -158,7 +158,7 @@ export const PROVIDERS: Record<ModelProvider, ProviderDefinition> = {
 			rewrite: true,
 			webSearch: false,
 			deepResearch: false,
-			rag: false,
+			rag: true,
 			imageGen: true,
 			maps: false,
 			nativeTokenCount: false,
@@ -213,6 +213,27 @@ export const PROVIDERS: Record<ModelProvider, ProviderDefinition> = {
 			defaultInputTokenLimit: 128_000,
 		},
 	},
+	opencode: {
+		id: 'opencode',
+		labelKey: 'settings.general.providerOptionOpencode',
+		capabilities: {
+			chat: true,
+			summary: true,
+			completions: true,
+			rewrite: true,
+			webSearch: false,
+			deepResearch: false,
+			rag: true,
+			imageGen: true,
+			maps: false,
+			nativeTokenCount: false,
+			customBaseUrl: true,
+			perUseCaseModels: true,
+			requiresApiKey: true,
+			/** Conservative floor for models whose capabilities the catalog does not report. */
+			defaultInputTokenLimit: 128_000,
+		},
+	},
 };
 
 /** Every known provider id, in display order. */
@@ -222,6 +243,7 @@ export const PROVIDER_IDS: readonly ModelProvider[] = [
 	'openai',
 	'anthropic',
 	'openrouter',
+	'opencode',
 ] as const;
 
 /** Whether `value` names a known provider. Narrows, so callers can store it as a `ModelProvider`. */

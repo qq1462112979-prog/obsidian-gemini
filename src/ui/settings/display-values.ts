@@ -12,11 +12,13 @@
 
 import type { SettingsContext } from './context';
 import { t, type TranslationKey } from '../../i18n';
-import { featureRoute, activeProviders, featuresUsing } from '../../api/feature-routing';
+import { featureRoute, activeProviders, featuresUsing, localRagProviderOf } from '../../api/feature-routing';
 import { providerConnection, featureStatus, type ProviderConnection } from '../../api/provider-status';
 import { getCapabilities, type ModelProvider } from '../../api/providers/registry';
+import { DEFAULT_OPENAI_BASE_URL, isOpenAIHostedEndpoint } from '../../api/providers/openai/config';
 import { GEMINI_MODELS, getDefaultModelForRole, isModelEligibleForRole } from '../../models';
 import { FEATURE_GROUPS, FEATURE_MODEL_ROLE, type FeatureId } from '../../types/features';
+import type { ObsidianGeminiSettings } from '../../types/settings';
 
 function sep(): string {
 	return t('settings.common.listSeparator');
@@ -32,6 +34,7 @@ export const PROVIDER_SHORT_LABEL_KEY: Record<ModelProvider, TranslationKey> = {
 	openai: 'settings.providers.shortLabel.openai',
 	anthropic: 'settings.providers.shortLabel.anthropic',
 	openrouter: 'settings.providers.shortLabel.openrouter',
+	opencode: 'settings.providers.shortLabel.opencode',
 };
 
 /**
@@ -103,6 +106,21 @@ function listedModelLabel(provider: ModelProvider, model: string): string | unde
 }
 
 /**
+ * Whether an id absent from the catalog is still legitimate for this endpoint.
+ * OpenCode and OpenAI-compatible (non-api.openai.com) servers accept arbitrary
+ * model ids, so a user-entered id there is a custom choice rather than a stale
+ * model that disappeared from the provider's live list.
+ */
+function allowsCustomModelIds(settings: ObsidianGeminiSettings, provider: ModelProvider): boolean {
+	if (provider === 'opencode') return true;
+	// eslint-disable-next-line no-restricted-syntax -- provider-specific custom-id policy; hosted OpenAI allowlists its catalog
+	if (provider === 'openai') {
+		return !isOpenAIHostedEndpoint(settings.openaiBaseUrl || DEFAULT_OPENAI_BASE_URL);
+	}
+	return false;
+}
+
+/**
  * Label for a feature's empty model value: "Same as chat" on a provider that
  * keeps one model resident, otherwise "Default (<model>)" naming the model
  * the request would actually use — the same `getDefaultModelForRole` lookup
@@ -127,7 +145,12 @@ function defaultModelLabel(provider: ModelProvider, f: FeatureId): string {
 /** The model label shown for a feature row/page: the live list's label, or the appropriate "no model" copy. */
 function featureModelLabel(ctx: SettingsContext, f: FeatureId): string {
 	if (f === 'deepResearch') return t('settings.features.deepResearchAgent');
-	if (f === 'rag') return t('settings.features.fileSearch');
+	if (f === 'rag') {
+		if (!localRagProviderOf(ctx.plugin.settings)) return t('settings.features.fileSearch');
+		const ragRoute = featureRoute(ctx.plugin.settings, 'rag');
+		if (!ragRoute.model) return t('settings.features.ragBm25Summary');
+		return t('settings.features.ragHybridSummary', { model: ragRoute.model });
+	}
 	const route = featureRoute(ctx.plugin.settings, f);
 	const provider = route.provider === 'none' ? null : route.provider;
 	if (!provider) return t('settings.features.modelDefault');
@@ -171,6 +194,22 @@ export function featureRowDisplay(ctx: SettingsContext, f: FeatureId): string {
 export function modelOptions(ctx: SettingsContext, f: FeatureId): Record<string, string> {
 	const route = featureRoute(ctx.plugin.settings, f);
 	if (route.provider === 'none') return {};
+	if (f === 'rag') {
+		const localProvider = localRagProviderOf(ctx.plugin.settings);
+		if (!localProvider) return {};
+		const options: Record<string, string> = { '': t('settings.features.ragLocalOnly') };
+		const pool = GEMINI_MODELS.filter(
+			// eslint-disable-next-line no-restricted-syntax -- GEMINI_MODELS catalog data carries provider tags; matching against them, not dispatching
+			(m) => (m.provider ?? 'gemini') === localProvider
+		);
+		for (const m of pool) {
+			options[m.value] = m.label;
+		}
+		if (route.model && !(route.model in options)) {
+			options[route.model] = route.model;
+		}
+		return options;
+	}
 	const provider = route.provider;
 	const wantsImage = f === 'imageGen';
 	const role = wantsImage ? 'image' : FEATURE_MODEL_ROLE[f];
@@ -184,7 +223,9 @@ export function modelOptions(ctx: SettingsContext, f: FeatureId): Record<string,
 			wantsImage && m.capabilitiesUnknown ? `${m.label} (${t('settings.features.modelCapabilitiesUnknown')})` : m.label;
 	}
 	if (route.model && !(route.model in options)) {
-		options[route.model] = `${route.model} (${t('settings.features.modelMissing')})`;
+		options[route.model] = allowsCustomModelIds(ctx.plugin.settings, provider)
+			? route.model
+			: `${route.model} (${t('settings.features.modelMissing')})`;
 	}
 	return options;
 }
@@ -193,15 +234,19 @@ export function modelOptions(ctx: SettingsContext, f: FeatureId): Record<string,
 export function isModelMissing(ctx: SettingsContext, f: FeatureId): boolean {
 	const route = featureRoute(ctx.plugin.settings, f);
 	if (route.provider === 'none' || !route.model) return false;
+	// Local RAG accepts any user-entered embedding model id.
+	if (f === 'rag') return false;
 	const provider = route.provider;
 	const wantsImage = f === 'imageGen';
-	return !GEMINI_MODELS.some(
+	const listed = GEMINI_MODELS.some(
 		(m) =>
 			m.value === route.model &&
 			// eslint-disable-next-line no-restricted-syntax -- GEMINI_MODELS catalog data carries provider tags; matching against them, not dispatching
 			(m.provider ?? 'gemini') === provider &&
 			isModelEligibleForRole(m, wantsImage ? 'image' : (FEATURE_MODEL_ROLE[f] ?? 'chat'))
 	);
+	if (listed) return false;
+	return !allowsCustomModelIds(ctx.plugin.settings, provider);
 }
 
 /** Top-level tab's "Providers" row: every provider currently used, or serving as the default, in display order. */

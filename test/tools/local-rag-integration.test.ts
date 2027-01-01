@@ -1,0 +1,316 @@
+import type { Mock } from 'vitest';
+import { requestUrl, type App } from 'obsidian';
+import { RagSearchTool } from '../../src/tools/rag-search-tool';
+import type { ToolExecutionContext } from '../../src/tools/types';
+import { LocalRagIndexingService } from '../../src/services/local-rag/local-rag-indexing-service';
+import { GEMINI_MODELS, setGeminiModels, type GeminiModel } from '../../src/models';
+import { featuresPage } from '../../src/ui/settings/page-features';
+import { featureRowDisplay, modelOptions } from '../../src/ui/settings/display-values';
+import type { SettingsContext } from '../../src/ui/settings/context';
+import type { SettingDefinitionItem, SettingDefinitionRender } from 'obsidian';
+import { buildApp, buildPlugin } from '../ui/settings/fixtures';
+
+const mockedRequestUrl = requestUrl as unknown as Mock;
+
+function vectorFor(text: string): number[] {
+	if (text.includes('纵倾') || text.includes('配平') || text.includes('trim')) {
+		return [1, 0, 0];
+	}
+	if (text.includes('总布置') || text.includes('layout')) {
+		return [0, 1, 0];
+	}
+	return [0, 0, 1];
+}
+
+function mockEmbeddings(): void {
+	mockedRequestUrl.mockImplementation((opts: { body?: string }) => {
+		const body = JSON.parse(opts.body ?? '{}') as { input: string[] };
+		return Promise.resolve({
+			status: 200,
+			json: { data: body.input.map((text, index) => ({ index, embedding: vectorFor(text) })) },
+		});
+	});
+}
+
+function makePlugin(
+	files: Record<string, string>,
+	rag: { provider: string; model: string },
+	fileTags: Record<string, string[]> = {}
+) {
+	const stored = new Map<string, string>();
+	const folders = new Set<string>();
+	const fileObjects = Object.keys(files).map((path) => ({ path }));
+	const fileMap = new Map(fileObjects.map((f) => [f.path, f]));
+	const adapter = {
+		exists: vi.fn(async (path: string) => stored.has(path) || folders.has(path)),
+		read: vi.fn(async (path: string) => stored.get(path) ?? ''),
+		write: vi.fn(async (path: string, data: string) => {
+			stored.set(path, data);
+		}),
+		remove: vi.fn(async (path: string) => {
+			stored.delete(path);
+		}),
+		mkdir: vi.fn(async (path: string) => {
+			folders.add(path);
+		}),
+	};
+	const vault = {
+		configDir: '.obsidian',
+		adapter,
+		getMarkdownFiles: vi.fn(() => fileObjects),
+		getAbstractFileByPath: vi.fn((path: string) => fileMap.get(path) ?? null),
+		read: vi.fn(async (file: { path: string }) => files[file.path]),
+	};
+	const metadataCache = {
+		getFileCache: vi.fn((file: { path: string }) => {
+			const tags = fileTags[file.path];
+			if (!tags) return null;
+			return { tags: tags.map((tag) => ({ tag: tag.startsWith('#') ? tag : `#${tag}` })) };
+		}),
+	};
+	const plugin = {
+		app: { vault, metadataCache },
+		settings: {
+			historyFolder: 'gemini-scribe',
+			features: {
+				chat: { provider: 'opencode', model: 'opencode-big' },
+				rag,
+			},
+			ragIndexing: {
+				enabled: true,
+				fileSearchStoreName: null,
+				excludeFolders: [],
+				autoSync: true,
+				includeAttachments: false,
+			},
+			opencodeBaseUrl: 'https://opencode.ai/inference/openai/v1',
+			openaiBaseUrl: 'https://api.openai.com/v1',
+			ollamaBaseUrl: 'http://localhost:11434',
+		},
+		opencodeApiKey: 'test-key',
+		openaiApiKey: 'test-key',
+		ollamaApiKey: '',
+		ragIndexing: null,
+		localRagIndexing: null as LocalRagIndexingService | null,
+		logger: { log: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
+	};
+	return { plugin, stored };
+}
+
+function contextFor(plugin: unknown): ToolExecutionContext {
+	return {
+		plugin,
+		session: {
+			id: 's',
+			type: 'agent-session',
+			context: { contextFiles: [], contextDepth: 2, enabledTools: [], requireConfirmation: [] },
+		},
+	} as unknown as ToolExecutionContext;
+}
+
+describe('LocalRagIndexingService + RagSearchTool', () => {
+	beforeEach(() => {
+		mockedRequestUrl.mockReset();
+	});
+
+	it('indexes and searches the vault in zero-API BM25 mode', async () => {
+		const { plugin, stored } = makePlugin(
+			{
+				'docs/trim.md': '# 纵倾调整\n\n纵倾调整通过压载水舱实现，船体配平计算。',
+				'docs/layout.md': '# 总布置\n\n船舶总布置设计包括舱室划分。',
+			},
+			{ provider: 'opencode', model: '' }
+		);
+		const service = new LocalRagIndexingService(plugin as never);
+		plugin.localRagIndexing = service;
+		await service.initialize();
+
+		const indexed = await service.indexVault();
+		expect(indexed.indexed).toBe(2);
+		expect(service.getStats()).toMatchObject({ mode: 'bm25', fileCount: 2, vectorCount: 0 });
+		expect(stored.get('gemini-scribe/local-rag-index.json')).toBeTruthy();
+		expect(service.getStats().mode).toBe('bm25');
+
+		const result = await new RagSearchTool().execute({ query: '纵倾调整' }, contextFor(plugin));
+		expect(result.success).toBe(true);
+		const data = result.data as {
+			results: Array<{ filePath: string; heading: string; score: number; matchedBy: string; excerpt: string }>;
+		};
+		expect(data.results.length).toBeGreaterThan(0);
+		expect(data.results[0].filePath).toBe('docs/trim.md');
+		expect(data.results[0].heading).toBe('纵倾调整');
+		expect(data.results[0].score).toBeGreaterThan(0);
+		expect(data.results[0].matchedBy).toBe('bm25');
+		expect(data.results[0].excerpt).toContain('船体配平');
+		expect(mockedRequestUrl).not.toHaveBeenCalled();
+	});
+
+	it('uses hybrid BM25 + embedding mode when an embedding model is configured', async () => {
+		mockEmbeddings();
+		const { plugin } = makePlugin(
+			{
+				'docs/trim.md': '# 纵倾调整\n\n纵倾调整通过压载水舱实现，船体配平计算。',
+				'docs/layout.md': '# 总布置\n\n船舶总布置设计包括舱室划分。',
+			},
+			{ provider: 'opencode', model: 'bge-m3' }
+		);
+		const service = new LocalRagIndexingService(plugin as never);
+		plugin.localRagIndexing = service;
+		await service.initialize();
+		await service.indexVault();
+		expect(service.getStats()).toMatchObject({ mode: 'hybrid', fileCount: 2, vectorCount: 2 });
+		expect(mockedRequestUrl).toHaveBeenCalled();
+
+		const result = await new RagSearchTool().execute({ query: '纵倾调整' }, contextFor(plugin));
+		expect(result.success).toBe(true);
+		const data = result.data as {
+			mode: string;
+			results: Array<{ filePath: string; heading: string; score: number; matchedBy: string }>;
+		};
+		expect(data.mode).toBe('hybrid');
+		expect(data.results[0].filePath).toBe('docs/trim.md');
+		expect(data.results[0].heading).toBe('纵倾调整');
+		expect(data.results[0].matchedBy).toBe('hybrid');
+	});
+
+	it('falls back to BM25 results when the embedding query call fails', async () => {
+		mockEmbeddings();
+		const { plugin } = makePlugin(
+			{ 'docs/trim.md': '# 纵倾调整\n\n纵倾调整通过压载水舱实现，船体配平计算。' },
+			{ provider: 'openai', model: 'text-embedding-3-small' }
+		);
+		const service = new LocalRagIndexingService(plugin as never);
+		plugin.localRagIndexing = service;
+		await service.initialize();
+		await service.indexVault();
+
+		mockedRequestUrl.mockResolvedValueOnce({ status: 500, json: { error: 'embedding down' }, text: '' });
+		const result = await new RagSearchTool().execute({ query: '纵倾调整' }, contextFor(plugin));
+		expect(result.success).toBe(true);
+		const data = result.data as { results: Array<{ filePath: string; matchedBy: string }> };
+		expect(data.results[0].filePath).toBe('docs/trim.md');
+		expect(data.results[0].matchedBy).toBe('bm25');
+		expect(plugin.logger.warn).toHaveBeenCalled();
+	});
+
+	it('filters by folder and tags before applying maxResults truncation', async () => {
+		const files: Record<string, string> = {
+			'other/a.md': '# 纵倾调整\n\n纵倾调整 纵倾调整 纵倾调整',
+			'other/b.md': '# 纵倾调整\n\n纵倾调整 纵倾调整',
+			'other/c.md': '# 纵倾调整\n\n纵倾调整 纵倾调整',
+			'projects/ship/note.md': '# 配平\n\n纵倾调整参考资料。',
+			'projects/ship/untagged.md': '# 配平\n\n纵倾调整未打标签笔记。',
+		};
+		const { plugin } = makePlugin(
+			files,
+			{ provider: 'opencode', model: '' },
+			{ 'projects/ship/note.md': ['#hull', '#trim'] }
+		);
+		const service = new LocalRagIndexingService(plugin as never);
+		plugin.localRagIndexing = service;
+		await service.initialize();
+		await service.indexVault();
+
+		const byFolder = await new RagSearchTool().execute(
+			{ query: '纵倾调整', folder: 'projects/ship', maxResults: 1 },
+			contextFor(plugin)
+		);
+		expect(byFolder.success).toBe(true);
+		const folderData = byFolder.data as { results: Array<{ filePath: string }> };
+		expect(folderData.results).toHaveLength(1);
+		expect(folderData.results[0].filePath).toMatch(/^projects\/ship\//);
+
+		const byTag = await new RagSearchTool().execute(
+			{ query: '纵倾调整', folder: 'projects/ship', tags: ['trim'], maxResults: 5 },
+			contextFor(plugin)
+		);
+		expect(byTag.success).toBe(true);
+		const tagData = byTag.data as { results: Array<{ filePath: string }> };
+		expect(tagData.results.map((r) => r.filePath)).toEqual(['projects/ship/note.md']);
+	});
+});
+
+describe('RAG provider settings UI', () => {
+	let previousModels: GeminiModel[];
+	beforeEach(() => {
+		previousModels = [...GEMINI_MODELS];
+		vi.restoreAllMocks();
+	});
+	afterEach(() => {
+		setGeminiModels(previousModels);
+	});
+
+	function ragPage(ctx: SettingsContext) {
+		const groups = featuresPage(ctx).items as { items?: SettingDefinitionItem[] }[];
+		return groups
+			.flatMap((group) => group.items ?? [])
+			.find((item) => (item as { name?: string }).name === 'Vault search index') as {
+			items: SettingDefinitionItem[];
+		};
+	}
+
+	function makeCtx(provider: 'gemini' | 'opencode' | 'openai' | 'ollama', model: string): SettingsContext {
+		const plugin = buildPlugin();
+		plugin.settings.features.rag = { provider, model };
+		plugin.settings.ragIndexing.enabled = true;
+		setGeminiModels([
+			{ value: 'bge-m3', label: 'bge-m3', provider: 'opencode', capabilitiesUnknown: true },
+			{
+				value: 'text-embedding-3-small',
+				label: 'text-embedding-3-small',
+				provider: 'openai',
+				capabilitiesUnknown: true,
+			},
+			{ value: 'nomic-embed-text', label: 'nomic-embed-text', provider: 'ollama', capabilitiesUnknown: true },
+			...previousModels,
+		]);
+		const tab = { update: vi.fn(), refreshDomState: vi.fn(), setControlValue: vi.fn(async () => {}) };
+		return { plugin, app: buildApp() as unknown as App, tab };
+	}
+
+	it('offers Gemini, OpenCode, OpenAI, Ollama, and Off as RAG providers', () => {
+		const ctx = makeCtx('opencode', '');
+		const providerRow = ragPage(ctx).items.find(
+			(item) => 'control' in item && (item as { control?: { key?: string } }).control?.key === 'features.rag.provider'
+		) as { control: { options: Record<string, string> } };
+		expect(Object.keys(providerRow.control.options)).toEqual(
+			expect.arrayContaining(['gemini', 'opencode', 'openai', 'ollama', 'none'])
+		);
+		expect(providerRow.control.options.gemini).toBe('Google Gemini (cloud)');
+		expect(providerRow.control.options.none).toBe('Off');
+	});
+
+	it('shows the read-only Google File Search row for Gemini and the embedding picker for local providers', () => {
+		const geminiCtx = makeCtx('gemini', '');
+		const geminiRows = ragPage(geminiCtx).items;
+		const geminiModelRow = geminiRows.find(
+			(item) => (item as { name?: string }).name === 'Model'
+		) as SettingDefinitionRender;
+		expect(geminiModelRow.desc).toBe('Google File Search');
+		expect((geminiModelRow.visible as () => boolean)()).toBe(true);
+		const geminiPicker = geminiRows.find(
+			(item) => (item as { name?: string }).name === 'Embedding model (optional)'
+		) as SettingDefinitionRender;
+		expect((geminiPicker.visible as () => boolean)()).toBe(false);
+
+		const localCtx = makeCtx('opencode', '');
+		const localRows = ragPage(localCtx).items;
+		const readOnly = localRows.find((item) => (item as { name?: string }).name === 'Model') as SettingDefinitionRender;
+		expect((readOnly.visible as () => boolean)()).toBe(false);
+		const picker = localRows.find(
+			(item) => (item as { name?: string }).name === 'Embedding model (optional)'
+		) as SettingDefinitionRender;
+		expect((picker.visible as () => boolean)()).toBe(true);
+		expect(modelOptions(localCtx, 'rag')['']).toBe('Local Full-Text Only (BM25, no API)');
+		expect(modelOptions(localCtx, 'rag')['bge-m3']).toBe('bge-m3');
+	});
+
+	it('shows BM25 and hybrid summaries on the feature row for local providers', () => {
+		expect(featureRowDisplay(makeCtx('opencode', ''), 'rag')).toBe('OpenCode · BM25 local full-text');
+		expect(featureRowDisplay(makeCtx('opencode', 'bge-m3'), 'rag')).toBe('OpenCode · bge-m3 (hybrid index)');
+		expect(featureRowDisplay(makeCtx('openai', 'text-embedding-3-small'), 'rag')).toBe(
+			'OpenAI · text-embedding-3-small (hybrid index)'
+		);
+		expect(featureRowDisplay(makeCtx('ollama', ''), 'rag')).toBe('Ollama · BM25 local full-text');
+	});
+});

@@ -10,6 +10,7 @@ import { proxyFetch } from '../utils/proxy-fetch';
 import { executeWithRetry, RetryConfig, DEFAULT_RETRY_CONFIG } from '../utils/retry';
 import { createGoogleGenAI } from '../api/providers/gemini/google-genai-factory';
 import { STATE_SUBFOLDERS } from './state-folder';
+import { featureRoute, ragUsesGeminiFileSearch } from '../api/feature-routing';
 
 /**
  * Research scope options
@@ -128,6 +129,15 @@ export class DeepResearchService {
 	private getFileSearchStoreNames(scope?: ResearchScope): string[] | undefined {
 		// Web only - no vault search
 		if (scope === 'web_only') {
+			return undefined;
+		}
+
+		// Vault File Search stores belong to Gemini RAG only. Local RAG
+		// (BM25/hybrid) has no Gemini store and must not be attached here.
+		// An absent route is treated as the legacy Gemini default so old
+		// settings fixtures keep working.
+		const ragRoute = featureRoute(this.plugin.settings, 'rag');
+		if (ragRoute.provider !== 'none' && !ragUsesGeminiFileSearch(this.plugin.settings)) {
 			return undefined;
 		}
 

@@ -68,6 +68,7 @@ import {
 	type ReasoningDetail,
 } from './reasoning-replay';
 import { NonRetryableRequestError } from '../../../utils/request-errors';
+import { streamingProxyFetch } from '../../../utils/proxy-fetch';
 import { isOpenAIHostedEndpoint } from './config';
 import { applyResponsesStreamEvent, buildResponsesBody, responseToModelResponse } from './responses';
 
@@ -96,6 +97,13 @@ type DeltaWithReasoning = OpenAI.ChatCompletionChunk.Choice.Delta & ReasoningFie
 /** The reasoning text on a message or delta, preferring `reasoning_content` when a server sends both. */
 function reasoningText(source: ReasoningFields | undefined): string | undefined {
 	return source?.reasoning_content || source?.reasoning || undefined;
+}
+
+/** Whether an API error means the server rejected `stream_options` (HTTP 400/422). */
+function isStreamOptionsRejected(error: unknown): boolean {
+	if (!error || typeof error !== 'object') return false;
+	const status = (error as { status?: unknown }).status;
+	return status === 400 || status === 422;
 }
 
 /** Accumulator for one in-progress tool call across streaming deltas, keyed by `index`. */
@@ -147,6 +155,9 @@ export class OpenAIClient implements ModelApi, ImageGenerationApi {
 			baseURL: this.config.baseUrl,
 			dangerouslyAllowBrowser: true,
 			maxRetries: 0,
+			...(this.config.useProxyFetch || !isOpenAIHostedEndpoint(this.config.baseUrl)
+				? { fetch: streamingProxyFetch }
+				: {}),
 			...(this.config.defaultHeaders && { defaultHeaders: this.config.defaultHeaders }),
 		});
 	}
@@ -266,7 +277,7 @@ export class OpenAIClient implements ModelApi, ImageGenerationApi {
 					throw new NonRetryableRequestError(this.noModelSelectedMessage());
 				}
 				if (!isExtended) {
-					return this.client.chat.completions.create(
+					return this.createStreamingCompletion(
 						{
 							model,
 							messages: [{ role: 'user', content: request.prompt }],
@@ -275,11 +286,11 @@ export class OpenAIClient implements ModelApi, ImageGenerationApi {
 							// toUsageMetadata() tolerates that by returning undefined.
 							stream_options: { include_usage: true },
 						},
-						{ signal }
+						signal
 					);
 				}
 				const { messages, tools } = await this.buildChatRequest(request);
-				return this.client.chat.completions.create(
+				return this.createStreamingCompletion(
 					{
 						model,
 						messages,
@@ -287,7 +298,7 @@ export class OpenAIClient implements ModelApi, ImageGenerationApi {
 						stream_options: { include_usage: true },
 						...this.toolParams(model, tools),
 					},
-					{ signal }
+					signal
 				);
 			},
 			onChunk: (chunk) => {
@@ -312,6 +323,24 @@ export class OpenAIClient implements ModelApi, ImageGenerationApi {
 			onError: (error) =>
 				this.plugin?.logger.error('[OpenAIClient] Streaming error:', describeSdkApiError(error), error),
 		});
+	}
+
+	/**
+	 * Start a streaming Chat Completions request. Some OpenAI-compatible
+	 * gateways reject `stream_options` with HTTP 400/422; in that case retry
+	 * once with the option omitted.
+	 */
+	private async createStreamingCompletion(
+		params: OpenAI.ChatCompletionCreateParamsStreaming,
+		signal: AbortSignal
+	): Promise<AsyncIterable<OpenAI.ChatCompletionChunk>> {
+		try {
+			return await this.client.chat.completions.create(params, { signal });
+		} catch (error) {
+			if (!isStreamOptionsRejected(error)) throw error;
+			const { stream_options: _streamOptions, ...withoutStreamOptions } = params;
+			return await this.client.chat.completions.create(withoutStreamOptions, { signal });
+		}
 	}
 
 	/** The Responses request body for an extended turn (see `responses.ts`). */

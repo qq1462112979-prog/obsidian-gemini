@@ -17,6 +17,8 @@ import { DEFAULT_OPENAI_BASE_URL, type OpenAIClientConfig } from './providers/op
 import { AnthropicClient } from './providers/anthropic/client';
 import type { AnthropicClientConfig } from './providers/anthropic/config';
 import { OpenRouterClient } from './providers/openrouter/client';
+import { OpenCodeClient } from './providers/opencode/client';
+import { DEFAULT_OPENCODE_BASE_URL } from './providers/opencode/config';
 import { ModelApi } from './interfaces/model-api';
 import type { ImageGenerationApi } from './interfaces/image-generation-api';
 import { GeminiPrompts } from '../prompts';
@@ -93,6 +95,17 @@ export class ModelClientFactory {
 
 		if (provider === 'openrouter') {
 			return new OpenRouterClient({ apiKey: plugin.openrouterApiKey }, prompts, plugin);
+		}
+
+		if (provider === 'opencode') {
+			return new OpenCodeClient(
+				{
+					apiKey: plugin.opencodeApiKey,
+					baseUrl: plugin.settings.opencodeBaseUrl || DEFAULT_OPENCODE_BASE_URL,
+				},
+				prompts,
+				plugin
+			);
 		}
 
 		if (provider === 'gemini') {
@@ -216,6 +229,16 @@ export class ModelClientFactory {
 					prompts,
 					plugin
 				);
+			case 'opencode': {
+				const config: OpenAIClientConfig = {
+					apiKey: plugin.opencodeApiKey,
+					baseUrl: settings.opencodeBaseUrl || DEFAULT_OPENCODE_BASE_URL,
+					model: overrides?.model ?? modelName,
+					useProxyFetch: true,
+					...overrides,
+				};
+				return new OpenCodeClient(config, prompts, plugin);
+			}
 			default:
 				return assertNever(provider, 'ModelClientFactory.createFromPlugin');
 		}

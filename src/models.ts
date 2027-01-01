@@ -120,6 +120,30 @@ export function setGeminiModels(newModels: GeminiModel[]): void {
 }
 
 /**
+ * Replace one provider's entries in the global list with `models`, keeping
+ * every other provider's entries in place. Used when a provider card fetches a
+ * catalog for a provider no feature routes to yet, so the Features page's
+ * model picker can offer it immediately.
+ */
+export function mergeProviderModels(provider: ModelProvider, models: GeminiModel[]): void {
+	const others = GEMINI_MODELS.filter((m) => getModelProvider(m) !== provider);
+	setGeminiModels([...others, ...models]);
+}
+
+/**
+ * Register a user-typed custom model id for `provider` in the live list so the
+ * Features button, picker and default resolution treat it as an available
+ * model instead of a missing one. Capabilities are unknown, matching what the
+ * compatible-endpoint services report for uncurated ids.
+ */
+export function addCustomModel(provider: ModelProvider, modelId: string): void {
+	if (!modelId) return;
+	if (GEMINI_MODELS.some((m) => m.value === modelId && getModelProvider(m) === provider)) return;
+	const own = GEMINI_MODELS.filter((m) => getModelProvider(m) === provider);
+	mergeProviderModels(provider, [...own, { value: modelId, label: modelId, provider, capabilitiesUnknown: true }]);
+}
+
+/**
  * Resolve the effective provider for a model entry. Entries without an
  * explicit provider are treated as Gemini (the built-in list and older cached lists leave it unset).
  */

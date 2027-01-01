@@ -3,6 +3,7 @@ import type { ObsidianGemini } from '../types/plugin';
 import { GeminiModel, ModelRole } from '../models';
 import { DEFAULT_OPENAI_BASE_URL, isOpenAIHostedEndpoint } from '../api/providers/openai/config';
 import { CachedModelCatalog, joinBaseUrl, type CatalogEndpoint } from './remote-model-catalog';
+import { withTimeout } from '../utils/timeout';
 
 interface OpenAIModelMetadata {
 	contextWindow?: number;
@@ -120,9 +121,14 @@ interface OpenAIEndpoint extends CatalogEndpoint {
  * on base URL *and* API key — unlike Ollama's unauthenticated daemon, a
  * changed key must not keep serving the previous key's model list.
  */
+const PERSISTED_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
 export class OpenAIModelsService {
 	private plugin: ObsidianGemini;
 	private readonly catalog: CachedModelCatalog<OpenAIEndpoint>;
+	private liveModels: GeminiModel[] | null = null;
+	private restoredModels: GeminiModel[] | null = null;
+	private hasFetched = false;
 
 	constructor(plugin: ObsidianGemini) {
 		this.plugin = plugin;
@@ -148,7 +154,7 @@ export class OpenAIModelsService {
 	 * failed refresh, since `getModels` never rejects.
 	 */
 	get lastProbe(): 'reachable' | 'unreachable' | null {
-		return this.catalog.lastProbe;
+		return this.catalog.lastProbe ?? (this.restoredModels ? 'reachable' : null);
 	}
 
 	/**
@@ -163,7 +169,34 @@ export class OpenAIModelsService {
 			// A custom base URL is still probed: local servers often need no key.
 			return [];
 		}
-		return this.catalog.get(forceRefresh);
+		const cacheKey = endpointFingerprint(baseUrl, this.plugin.openaiApiKey);
+		if (!forceRefresh && !this.hasFetched) {
+			const restored = this.readPersisted(cacheKey, false);
+			if (restored) {
+				this.restoredModels = restored;
+				return restored;
+			}
+		}
+		const models = await this.catalog.get(forceRefresh);
+		this.hasFetched = true;
+		if (this.catalog.lastProbe === 'reachable') {
+			this.liveModels = models;
+			this.restoredModels = null;
+			const currentKey = endpointFingerprint(
+				this.plugin.settings.openaiBaseUrl || DEFAULT_OPENAI_BASE_URL,
+				this.plugin.openaiApiKey
+			);
+			if (currentKey === cacheKey) await this.persist(models, cacheKey);
+			return models;
+		}
+		if (!this.liveModels) {
+			const persisted = this.readPersisted(cacheKey, true);
+			if (persisted) {
+				this.restoredModels = persisted;
+				return persisted;
+			}
+		}
+		return models;
 	}
 
 	/**
@@ -172,6 +205,10 @@ export class OpenAIModelsService {
 	 */
 	invalidate(): void {
 		this.catalog.reset();
+		this.liveModels = null;
+		this.restoredModels = null;
+		this.hasFetched = false;
+		this.clearPersisted();
 	}
 
 	/**
@@ -181,12 +218,16 @@ export class OpenAIModelsService {
 	 * shared catalog turns any of those into the identity-aware cache fallback.
 	 */
 	private async fetchModels(baseUrl: string, apiKey: string): Promise<GeminiModel[]> {
-		const response = await requestUrl({
-			url: joinBaseUrl(baseUrl, '/models'),
-			method: 'GET',
-			headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
-			throw: false,
-		});
+		const response = await withTimeout(
+			requestUrl({
+				url: joinBaseUrl(baseUrl, '/models'),
+				method: 'GET',
+				headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+				throw: false,
+			}),
+			10000,
+			'OpenAI /models'
+		);
 
 		if (response.status !== 200) {
 			throw new Error(`OpenAI /models returned HTTP ${response.status}`);
@@ -217,4 +258,48 @@ export class OpenAIModelsService {
 			...(meta.defaultForRoles && { defaultForRoles: [...meta.defaultForRoles] }),
 		};
 	}
+
+	private readPersisted(endpoint: string, allowStale: boolean): GeminiModel[] | null {
+		const cache = this.plugin.settings?.providerModelCache?.openai;
+		if (!cache || cache.endpoint !== endpoint || !Array.isArray(cache.models)) return null;
+		if (!allowStale && typeof cache.timestamp === 'number' && Date.now() - cache.timestamp > PERSISTED_CACHE_TTL_MS) {
+			return null;
+		}
+		return cache.models;
+	}
+
+	private async persist(models: GeminiModel[], endpoint: string): Promise<void> {
+		const existing = this.plugin.settings.providerModelCache?.openai;
+		if (existing?.endpoint === endpoint && JSON.stringify(existing.models) === JSON.stringify(models)) return;
+		this.plugin.settings.providerModelCache = {
+			...(this.plugin.settings.providerModelCache ?? {}),
+			openai: { models, endpoint, timestamp: Date.now() },
+		};
+		const saveData = (this.plugin as { saveData?: (data: unknown) => Promise<void> }).saveData;
+		if (typeof saveData !== 'function') return;
+		try {
+			await saveData.call(this.plugin, this.plugin.settings);
+		} catch (error) {
+			this.plugin.logger.warn('[OpenAIModelsService] Failed to persist model list:', error);
+		}
+	}
+
+	private clearPersisted(): void {
+		const cache = this.plugin.settings?.providerModelCache;
+		// eslint-disable-next-line no-restricted-syntax -- this service owns the persisted OpenAI catalog cache slot
+		if (!cache || !('openai' in cache)) return;
+		const next = { ...cache };
+		delete next.openai;
+		this.plugin.settings.providerModelCache = next;
+	}
+}
+
+/** Non-secret endpoint fingerprint (base URL + key hash) used for cache identity. */
+function endpointFingerprint(baseUrl: string, apiKey: string): string {
+	let hash = 0x811c9dc5;
+	for (let i = 0; i < apiKey.length; i++) {
+		hash ^= apiKey.charCodeAt(i);
+		hash = Math.imul(hash, 0x01000193) >>> 0;
+	}
+	return `${baseUrl}#${hash.toString(16)}`;
 }

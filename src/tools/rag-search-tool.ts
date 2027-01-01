@@ -4,8 +4,9 @@ import { ToolClassification } from '../types/tool-policy';
 import { getRawErrorMessage } from '../utils/error-utils';
 import { executeWithRetry } from '../utils/retry';
 import { isPathInProjectScope } from './vault/utils';
+import { isPathInFolder } from '../utils/file-utils';
 import { resolveGenerateContentModel } from '../models';
-import { featureModel, featureProvider } from '../api/feature-routing';
+import { featureModel, featureProvider, localRagProviderOf } from '../api/feature-routing';
 
 /**
  * Search result from RAG semantic search
@@ -161,6 +162,12 @@ export class RagSearchTool implements Tool {
 				};
 			}
 
+			// Local RAG (OpenCode / OpenAI / Ollama) uses the local BM25/hybrid engine;
+			// Gemini keeps using the Google File Search store below.
+			if (localRagProviderOf(plugin.settings)) {
+				return await this.executeLocalSearch(params, context);
+			}
+
 			// Check if service is ready
 			if (!plugin.ragIndexing?.isReady()) {
 				return {
@@ -292,6 +299,102 @@ export class RagSearchTool implements Tool {
 				error: `Search failed: ${getRawErrorMessage(error)}`,
 			};
 		}
+	}
+
+	private async executeLocalSearch(
+		params: { query: string; maxResults?: number; folder?: string; tags?: string[] },
+		context: ToolExecutionContext
+	): Promise<ToolResult> {
+		const plugin = context.plugin;
+		const service = plugin.localRagIndexing;
+		if (!service?.isReady()) {
+			return {
+				success: false,
+				error: 'Local RAG indexing service is not ready. Please wait for initialization to complete.',
+			};
+		}
+
+		const maxResults = Math.min(Math.max(params.maxResults || 5, 1), 20);
+		const folder = params.folder || context.projectRootPath;
+		if (!isPathInProjectScope(folder, context.projectRootPath)) {
+			return {
+				success: false,
+				error:
+					`Cannot search folder '${folder}': it is outside the active project root ` +
+					`'${context.projectRootPath}'. Semantic search is scoped to the project root while a project is active; ` +
+					'omit the folder argument to search the project root, or pick a folder inside it.',
+			};
+		}
+
+		const normalizedTags = (params.tags ?? [])
+			.map((tag) => tag.trim().replace(/^#+/, '').toLowerCase())
+			.filter((tag) => tag.length > 0);
+
+		const matchesTags = (filePath: string): boolean => {
+			if (normalizedTags.length === 0) return true;
+			const file = plugin.app?.vault?.getAbstractFileByPath?.(filePath);
+			if (!file) return false;
+			const cache = plugin.app?.metadataCache?.getFileCache?.(
+				file as Parameters<typeof plugin.app.metadataCache.getFileCache>[0]
+			);
+			if (!cache) return false;
+			const fileTags = new Set<string>();
+			for (const entry of cache.tags ?? []) {
+				const clean = entry.tag?.trim().replace(/^#+/, '').toLowerCase();
+				if (clean) fileTags.add(clean);
+			}
+			const fmTags: unknown = cache.frontmatter?.tags ?? cache.frontmatter?.tag;
+			if (typeof fmTags === 'string') {
+				for (const part of fmTags.split(/[,\s]+/)) {
+					const clean = part.trim().replace(/^#+/, '').toLowerCase();
+					if (clean) fileTags.add(clean);
+				}
+			} else if (Array.isArray(fmTags)) {
+				for (const part of fmTags) {
+					if (typeof part !== 'string') continue;
+					const clean = part.trim().replace(/^#+/, '').toLowerCase();
+					if (clean) fileTags.add(clean);
+				}
+			}
+			return normalizedTags.some((wanted) => fileTags.has(wanted));
+		};
+
+		const filter =
+			folder || normalizedTags.length > 0
+				? (filePath: string) => (!folder || isPathInFolder(filePath, folder)) && matchesTags(filePath)
+				: undefined;
+
+		const hits = await service.search(params.query, maxResults, filter ? { filter } : undefined);
+		const results = hits.slice(0, maxResults).map((hit) => ({
+			path: hit.filePath,
+			filePath: hit.filePath,
+			heading: hit.heading,
+			excerpt: hit.snippet,
+			snippet: hit.snippet,
+			score: hit.score,
+			matchedBy: hit.matchedBy,
+		}));
+		const summary =
+			results.length > 0
+				? results
+						.map(
+							(result, index) =>
+								`[${index + 1}] ${result.filePath}${result.heading ? ` — ${result.heading}` : ''}\n${result.excerpt}`
+						)
+						.join('\n\n')
+				: 'No relevant passages found';
+
+		return {
+			success: true,
+			data: {
+				query: params.query,
+				summary,
+				results,
+				totalMatches: results.length,
+				message: results.length > 0 ? `Found ${results.length} relevant passages` : 'No relevant passages found',
+				mode: service.getStats?.().mode,
+			},
+		};
 	}
 }
 

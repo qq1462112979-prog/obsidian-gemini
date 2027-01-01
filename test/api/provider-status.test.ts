@@ -113,7 +113,7 @@ describe('featureStatus', () => {
 	it('is "unsupported" for a stored provider that cannot serve the feature', () => {
 		const plugin = makePlugin({
 			apiKeySecretName: 'k',
-			features: routes({ rag: { provider: 'ollama', model: '' } }),
+			features: routes({ rag: { provider: 'anthropic', model: '' } }),
 		});
 		expect(featureStatus(plugin, 'rag')).toBe('unsupported');
 	});

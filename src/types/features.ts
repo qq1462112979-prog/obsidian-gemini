@@ -34,7 +34,7 @@ export type FeatureId =
 	| 'rewrite'
 	| 'webSearch' // google_search + web_fetch (URL context)
 	| 'deepResearch' // Deep Research managed agent
-	| 'rag' // vault search index (Google File Search)
+	| 'rag' // vault search index (Gemini File Search or local BM25/hybrid)
 	| 'imageGen';
 
 /** Every feature, in the order the Features page presents them. */
@@ -92,6 +92,6 @@ export const FEATURE_MODEL_ROLE: Record<FeatureId, ModelRole | null> = {
 	rewrite: 'rewrite',
 	webSearch: 'chat',
 	deepResearch: null, // managed agent (gemini-utils ResearchManager), no model parameter
-	rag: null, // Google File Search managed embeddings
+	rag: null, // File Search managed embeddings, or shared features.rag.model embedding model
 	imageGen: 'image',
 };

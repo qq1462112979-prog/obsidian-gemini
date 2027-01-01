@@ -15,7 +15,7 @@ import {
 	type ProviderBoundFeatureId,
 } from './providers/registry';
 import { apiKeySecretNameFor } from './provider-credentials';
-import { featureRoute } from './feature-routing';
+import { featureRoute, localRagProviderOf } from './feature-routing';
 import type { FeatureId } from '../types/features';
 import { DEFAULT_OPENAI_BASE_URL, isOpenAIHostedEndpoint } from './providers/openai/config';
 import { DEFAULT_OLLAMA_BASE_URL, missingOllamaCloudKey } from './providers/ollama/config';
@@ -87,6 +87,8 @@ export function providerMissingKey(plugin: ObsidianGemini, p: ModelProvider): bo
 			return !plugin.anthropicApiKey;
 		case 'openrouter':
 			return !plugin.openrouterApiKey;
+		case 'opencode':
+			return !plugin.opencodeApiKey;
 		case 'ollama':
 			return missingOllamaCloudKey(plugin.settings.ollamaBaseUrl || DEFAULT_OLLAMA_BASE_URL, plugin.ollamaApiKey);
 	}
@@ -121,6 +123,9 @@ export function featureStatus(plugin: ObsidianGemini, f: FeatureId): FeatureStat
 	const route = featureRoute(plugin.settings, f);
 	if (route.provider === 'none') return 'off';
 	if (!providerSupports(route.provider, f)) return 'unsupported';
+	// Local RAG is usable without the provider's chat credentials: BM25 needs no
+	// API at all, and hybrid mode falls back to BM25 when embeddings fail.
+	if (f === 'rag' && localRagProviderOf(plugin.settings)) return 'ok';
 	if (providerConnection(plugin, route.provider) !== 'connected') return 'unconfigured';
 	return 'ok';
 }

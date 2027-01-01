@@ -1098,4 +1098,32 @@ export const de: Partial<Record<TranslationKey, string>> = {
 	'settings.providers.defaultMoved': '{count} Funktionen zum neuen Standardanbieter verschoben.',
 	'settings.providers.groupOnProvider': '{group} über {provider}',
 	'settings.features.modelMissingHelp': '{model} ist bei diesem Anbieter nicht mehr verfügbar. Wähle ein anderes aus.',
+	'settings.general.providerOptionOpencode': 'OpenCode (Cloud)',
+	'notice.main.noApiKeyOpencode':
+		'Kein OpenCode-API-Schl?ssel konfiguriert. ?ffnen Sie Einstellungen ? Gemini Scribe, um einen hinzuzuf?gen.',
+	'provider.opencode.noModelSelected': 'Kein OpenCode-Modell ausgew?hlt. W?hlen Sie ein Modell in den Einstellungen.',
+	'settings.providers.shortLabel.opencode': 'OpenCode',
+	'settings.features.useCustomModel': 'Benutzerdefiniertes Modell verwenden: {model}',
+	'settings.features.embeddingModel': 'Embedding model (optional)',
+	'settings.features.ragLocalOnly': 'Local Full-Text Only (BM25, no API)',
+	'settings.features.ragBm25Summary': 'BM25 local full-text',
+	'settings.features.ragHybridSummary': '{model} (hybrid index)',
+	'settings.rag.localPrivacyNotice':
+		'BM25 mode indexes notes locally with zero network calls. Hybrid mode sends note chunks to your configured embedding endpoint.',
+	'settings.rag.localEnableDesc':
+		'Build a local search index of your notes. Leave the embedding model empty for zero-API BM25 search, or pick an embedding model for hybrid search.',
+	'settings.rag.localSummaryOn': 'On · {files} files · {chunks} chunks',
+	'settings.rag.localStatusEmpty': 'Mode: {mode} · Not yet indexed.',
+	'settings.rag.localStatus': 'Mode: {mode} · {files} files · {chunks} chunks · {vectors} vectors',
+	'settings.rag.localModeBm25': 'BM25 local full-text',
+	'settings.rag.localModeHybrid': 'Hybrid (BM25 + embeddings)',
+	'settings.rag.syncButton': 'Sync',
+	'settings.rag.syncingButton': 'Syncing…',
+	'settings.rag.rebuildButton': 'Rebuild',
+	'settings.rag.clearIndexButton': 'Clear index',
+	'settings.rag.clearingButton': 'Clearing…',
+	'settings.rag.syncResult': 'Synced: {indexed} updated, {skipped} unchanged, {failed} failed.',
+	'settings.rag.indexClearedNotice': 'Local search index cleared.',
+	'settings.providers.opencodeBaseUrlDesc':
+		'Default: https://opencode.ai/inference/openai/v1. Short plan roots (https://opencode.ai/inference or https://opencode.ai/inference/go) auto-append /openai/v1.',
 };

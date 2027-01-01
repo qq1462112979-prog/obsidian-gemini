@@ -3,13 +3,17 @@ import * as modelsModule from '../models';
 import { GeminiModel, ModelProvider, getUpdatedFeatureRoutes, isModelEligibleForRole } from '../models';
 import { activeProviders, featureProvider } from '../api/feature-routing';
 import { PROVIDER_IDS, providerSupports } from '../api/providers/registry';
-import { providerConnection } from '../api/provider-status';
+import { providerConnection, providerMissingKey } from '../api/provider-status';
 import type { ObsidianGeminiSettings } from '../types/settings';
 import { GeminiModelsService } from './gemini-models-service';
 import { OllamaModelsService } from './ollama-models-service';
 import { OpenAIModelsService } from './openai-models-service';
 import { AnthropicModelsService } from './anthropic-models-service';
 import { OpenRouterModelsService } from './openrouter-models-service';
+import { OpenCodeModelsService } from './opencode-models-service';
+import { withTimeout } from '../utils/timeout';
+
+const MODEL_FETCH_TIMEOUT_MS = 5000;
 
 export interface ModelUpdateOptions {
 	forceRefresh?: boolean;
@@ -24,7 +28,12 @@ export interface RefreshResult {
 }
 
 type ProviderModelsService =
-	GeminiModelsService | OllamaModelsService | OpenAIModelsService | AnthropicModelsService | OpenRouterModelsService;
+	| GeminiModelsService
+	| OllamaModelsService
+	| OpenAIModelsService
+	| AnthropicModelsService
+	| OpenRouterModelsService
+	| OpenCodeModelsService;
 
 export interface ModelUpdateOutcome {
 	updatedSettings: ObsidianGeminiSettings;
@@ -39,6 +48,7 @@ export class ModelManager {
 	private openaiModelsService: OpenAIModelsService;
 	private anthropicModelsService: AnthropicModelsService;
 	private openrouterModelsService: OpenRouterModelsService;
+	private opencodeModelsService: OpenCodeModelsService;
 
 	constructor(plugin: ObsidianGemini) {
 		this.plugin = plugin;
@@ -47,6 +57,7 @@ export class ModelManager {
 		this.openaiModelsService = new OpenAIModelsService(plugin);
 		this.anthropicModelsService = new AnthropicModelsService(plugin);
 		this.openrouterModelsService = new OpenRouterModelsService(plugin);
+		this.opencodeModelsService = new OpenCodeModelsService(plugin);
 	}
 
 	/**
@@ -140,17 +151,34 @@ export class ModelManager {
 	): Promise<{ models: GeminiModel[]; incomplete: Set<ModelProvider> }> {
 		const models: GeminiModel[] = [];
 		const incomplete = new Set<ModelProvider>();
-		for (const provider of this.modelListProviders()) {
-			const service = this.getProviderModelsService(provider);
-			try {
-				models.push(...(await service.getModels(forceRefresh)));
-			} catch (error) {
-				this.plugin.logger.warn(`[ModelManager] Could not load ${provider} models:`, error);
-			}
-			// A catalog merged from several sources (Ollama local + cloud) with one
-			// source missing is reachable but not authoritative: judging saved
-			// models against it would clear selections from the missing source.
-			if ('catalogComplete' in service && !service.catalogComplete) {
+		const providers = this.modelListProviders();
+
+		const results = await Promise.all(
+			providers.map(async (provider) => {
+				const service = this.getProviderModelsService(provider);
+				try {
+					const fetched = await withTimeout(
+						service.getModels(forceRefresh),
+						MODEL_FETCH_TIMEOUT_MS,
+						`${provider} model list`
+					);
+					const isIncomplete = 'catalogComplete' in service && !service.catalogComplete;
+					return { provider, fetched, isIncomplete };
+				} catch (error) {
+					this.plugin.logger.warn(`[ModelManager] Could not load ${provider} models:`, error);
+					const cached = this.plugin.settings.providerModelCache?.[provider]?.models;
+					return {
+						provider,
+						fetched: Array.isArray(cached) ? cached : [],
+						isIncomplete: true,
+					};
+				}
+			})
+		);
+
+		for (const { provider, fetched, isIncomplete } of results) {
+			models.push(...fetched);
+			if (isIncomplete) {
 				incomplete.add(provider);
 			}
 		}
@@ -188,6 +216,7 @@ export class ModelManager {
 			openai: this.openaiModelsService,
 			anthropic: this.anthropicModelsService,
 			openrouter: this.openrouterModelsService,
+			opencode: this.opencodeModelsService,
 		};
 		return services[provider];
 	}
@@ -232,7 +261,20 @@ export class ModelManager {
 	 * them at once.
 	 */
 	async initialize(): Promise<void> {
-		this.updateGlobalModelsList(await this.collectActiveModels());
+		const loadedProviders = new Set(this.modelListProviders());
+		const collected = await this.collectActiveModels();
+		// A provider the startup pass skipped (not routed to a feature and not
+		// confirmed connected) may still have a persisted catalog from a provider
+		// card probe/refresh. Seed it into the global list so the Features page's
+		// model picker can offer it before the card is visited again.
+		for (const provider of PROVIDER_IDS) {
+			if (loadedProviders.has(provider)) continue;
+			const cached = this.plugin.settings.providerModelCache?.[provider];
+			if (cached && Array.isArray(cached.models) && cached.models.length > 0) {
+				collected.push(...cached.models);
+			}
+		}
+		this.updateGlobalModelsList(collected);
 	}
 
 	/**
@@ -262,6 +304,32 @@ export class ModelManager {
 		// Rebuild the whole union rather than replacing it with the Gemini list
 		// alone — a use case on another provider still needs its models.
 		this.updateGlobalModelsList(await this.collectActiveModels());
+		return { fetched: true, modelCount: models.length };
+	}
+
+	/**
+	 * Force-refresh one provider's model list and merge it into the global
+	 * `GEMINI_MODELS` union, preserving other providers' models. Useful for a
+	 * provider that is configured but not yet routed to any feature.
+	 */
+	async refreshProviderModels(provider: ModelProvider): Promise<RefreshResult> {
+		const service = this.getProviderModelsService(provider);
+		const modelCount = () =>
+			// eslint-disable-next-line no-restricted-syntax -- catalog entries without a provider tag are Gemini by backward-compatible convention
+			modelsModule.GEMINI_MODELS.filter((m) => (m.provider ?? 'gemini') === provider).length;
+		const skipped = (skippedReason: RefreshSkippedReason): RefreshResult => ({
+			fetched: false,
+			modelCount: modelCount(),
+			skippedReason,
+		});
+		if (typeof navigator !== 'undefined' && navigator.onLine === false) return skipped('offline');
+		if (providerMissingKey(this.plugin, provider)) return skipped('needsKey');
+
+		const models = await service.getModels(true);
+		if (service.lastProbe !== 'reachable') {
+			throw new Error(`Could not reach the ${provider} API`);
+		}
+		modelsModule.mergeProviderModels(provider, models);
 		return { fetched: true, modelCount: models.length };
 	}
 

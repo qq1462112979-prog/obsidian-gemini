@@ -1081,4 +1081,32 @@ export const uk: Partial<Record<TranslationKey, string>> = {
 	'settings.providers.defaultMoved': '{count} функцій перенесено до нового провайдера за замовчуванням.',
 	'settings.providers.groupOnProvider': '{group} на {provider}',
 	'settings.features.modelMissingHelp': '{model} більше недоступна у цього провайдера. Виберіть іншу.',
+	'settings.general.providerOptionOpencode': 'OpenCode (хмара)',
+	'notice.main.noApiKeyOpencode':
+		'API-ключ OpenCode не налаштовано. Відкрийте «Налаштування → Gemini Scribe», щоб додати його.',
+	'provider.opencode.noModelSelected': 'Модель OpenCode не вибрано. Оберіть модель у налаштуваннях.',
+	'settings.providers.shortLabel.opencode': 'OpenCode',
+	'settings.features.useCustomModel': 'Використати власну модель: {model}',
+	'settings.features.embeddingModel': 'Embedding model (optional)',
+	'settings.features.ragLocalOnly': 'Local Full-Text Only (BM25, no API)',
+	'settings.features.ragBm25Summary': 'BM25 local full-text',
+	'settings.features.ragHybridSummary': '{model} (hybrid index)',
+	'settings.rag.localPrivacyNotice':
+		'BM25 mode indexes notes locally with zero network calls. Hybrid mode sends note chunks to your configured embedding endpoint.',
+	'settings.rag.localEnableDesc':
+		'Build a local search index of your notes. Leave the embedding model empty for zero-API BM25 search, or pick an embedding model for hybrid search.',
+	'settings.rag.localSummaryOn': 'On · {files} files · {chunks} chunks',
+	'settings.rag.localStatusEmpty': 'Mode: {mode} · Not yet indexed.',
+	'settings.rag.localStatus': 'Mode: {mode} · {files} files · {chunks} chunks · {vectors} vectors',
+	'settings.rag.localModeBm25': 'BM25 local full-text',
+	'settings.rag.localModeHybrid': 'Hybrid (BM25 + embeddings)',
+	'settings.rag.syncButton': 'Sync',
+	'settings.rag.syncingButton': 'Syncing…',
+	'settings.rag.rebuildButton': 'Rebuild',
+	'settings.rag.clearIndexButton': 'Clear index',
+	'settings.rag.clearingButton': 'Clearing…',
+	'settings.rag.syncResult': 'Synced: {indexed} updated, {skipped} unchanged, {failed} failed.',
+	'settings.rag.indexClearedNotice': 'Local search index cleared.',
+	'settings.providers.opencodeBaseUrlDesc':
+		'Типово: https://opencode.ai/inference/openai/v1. Короткі адреси тарифів (https://opencode.ai/inference або https://opencode.ai/inference/go) автоматично доповнюються /openai/v1.',
 };

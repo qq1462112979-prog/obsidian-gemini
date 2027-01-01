@@ -75,6 +75,33 @@ export function featureModel(s: FeatureRoutingSlice | null | undefined, f: Featu
 	return featureRoute(s, f).model;
 }
 
+/** Providers that serve the RAG feature with the local BM25/hybrid engine. */
+export type LocalRagProvider = 'opencode' | 'openai' | 'ollama';
+
+/** The local RAG provider serving the RAG feature, or `null` when it is Gemini/off/unsupported. */
+export function localRagProviderOf(s: FeatureRoutingSlice | null | undefined): LocalRagProvider | null {
+	const provider = featureProvider(s, 'rag');
+	if (provider === 'opencode' || provider === 'openai' || provider === 'ollama') {
+		return provider;
+	}
+	return null;
+}
+
+/** Whether the RAG feature is routed to Gemini's managed Google File Search store. */
+export function ragUsesGeminiFileSearch(s: FeatureRoutingSlice | null | undefined): boolean {
+	return featureProvider(s, 'rag') === 'gemini';
+}
+
+/** Whether any local-RAG provider can serve RAG in this configuration. */
+export function supportsLocalRag(s: FeatureRoutingSlice | null | undefined): boolean {
+	return localRagProviderOf(s) !== null;
+}
+
+/** Local RAG mode: non-empty embedding model => hybrid, empty => zero-API BM25. */
+export function localRagModeOf(s: FeatureRoutingSlice | null | undefined): 'bm25' | 'hybrid' {
+	return featureModel(s, 'rag').trim().length > 0 ? 'hybrid' : 'bm25';
+}
+
 /**
  * Every provider referenced by the current configuration, in `PROVIDER_IDS`
  * display order: `{providers actually serving a feature} ∪ {defaultProvider}`.

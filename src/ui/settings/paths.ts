@@ -80,10 +80,12 @@ const WRITABLE_SCALAR_PATHS: readonly string[] = [
 	'openaiApiKeySecretName',
 	'anthropicApiKeySecretName',
 	'openrouterApiKeySecretName',
+	'opencodeApiKeySecretName',
 	'ollamaApiKeySecretName',
 	'customBaseUrl',
 	'ollamaBaseUrl',
 	'openaiBaseUrl',
+	'opencodeBaseUrl',
 ];
 
 /** Write a dotted path. Returns `false` for a path not on the allowlist. */
@@ -204,6 +206,8 @@ const CREDENTIAL_PATH_PROVIDER: Record<string, ModelProvider> = {
 	anthropicApiKeySecretName: 'anthropic',
 	// eslint-disable-next-line no-restricted-syntax -- settings-key map for provider-specific setting keys; historical keys, not dispatch
 	openrouterApiKeySecretName: 'openrouter',
+	opencodeApiKeySecretName: 'opencode',
+	opencodeBaseUrl: 'opencode',
 };
 
 /**
@@ -237,6 +241,8 @@ export const SETTING_WRITERS: Record<string, SettingWriter> = {
 	openaiApiKeySecretName: writeCredentialField,
 	anthropicApiKeySecretName: writeCredentialField,
 	openrouterApiKeySecretName: writeCredentialField,
+	opencodeApiKeySecretName: writeCredentialField,
+	opencodeBaseUrl: writeCredentialField,
 	ollamaApiKeySecretName: writeCredentialField,
 	customBaseUrl: writeCredentialField,
 	ollamaBaseUrl: writeCredentialField,

@@ -1,4 +1,4 @@
-import { App, FuzzySuggestModal } from 'obsidian';
+import { App, FuzzySuggestModal, type FuzzyMatch } from 'obsidian';
 import { t } from '../../i18n';
 
 /** One pickable entry: the stored model value and the label shown for it. */
@@ -39,12 +39,34 @@ export class ModelPickerModal extends FuzzySuggestModal<ModelPickerOption> {
 		this.onSelect = onSelect;
 		// SuggestModal renders at most `limit` rows; without this an empty query
 		// would show only the head of a long catalog and hide the rest.
-		this.limit = Math.max(this.limit ?? 0, options.length);
+		this.limit = Math.max(this.limit ?? 0, options.length + 1);
 		this.setPlaceholder(t('settings.features.modelSearchPlaceholder'));
 	}
 
 	getItems(): ModelPickerOption[] {
 		return this.options;
+	}
+
+	/**
+	 * Normal fuzzy matches, plus an escape hatch at the end: a non-empty query
+	 * that is not already an option's id is offered as a custom model id (for
+	 * gateways and local servers whose catalog is incomplete). Matching is
+	 * case-insensitive so typing an existing id with different casing doesn't
+	 * produce a duplicate row.
+	 */
+	override getSuggestions(query: string): FuzzyMatch<ModelPickerOption>[] {
+		const base = typeof super.getSuggestions === 'function' ? super.getSuggestions(query) : [];
+		const trimmed = query.trim();
+		if (!trimmed) return base;
+		const lower = trimmed.toLowerCase();
+		if (this.options.some((option) => option.value.toLowerCase() === lower)) return base;
+		return [
+			...base,
+			{
+				item: { value: trimmed, label: t('settings.features.useCustomModel', { model: trimmed }) },
+				match: { score: 0, matches: [] },
+			},
+		];
 	}
 
 	/** Label, plus the raw id when the label doesn't already show it, so either can be searched. */

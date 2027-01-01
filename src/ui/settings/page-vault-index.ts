@@ -2,8 +2,19 @@ import { Notice } from 'obsidian';
 import type { SettingDefinitionPage, SettingDefinitionRender } from 'obsidian';
 import { getErrorMessage } from '../../utils/error-utils';
 import { t } from '../../i18n';
+import { localRagModeOf, localRagProviderOf } from '../../api/feature-routing';
 import type { SettingsContext } from './context';
 import type { SettingWriter } from './writer-types';
+
+function isLocalRag(ctx: SettingsContext): boolean {
+	return localRagProviderOf(ctx.plugin.settings) !== null;
+}
+
+function localModeLabel(ctx: SettingsContext): string {
+	return localRagModeOf(ctx.plugin.settings) === 'hybrid'
+		? t('settings.rag.localModeHybrid')
+		: t('settings.rag.localModeBm25');
+}
 
 /**
  * Vault search index settings sub-page (settings-redesign design doc
@@ -20,17 +31,24 @@ export function vaultIndexPage(ctx: SettingsContext): SettingDefinitionPage {
 		name: t('settings.main.vaultSearchIndexName'),
 		displayValue: () => {
 			if (!plugin.settings.ragIndexing.enabled) return t('settings.rag.summaryOff');
+			if (isLocalRag(ctx)) {
+				const stats = plugin.localRagIndexing?.getStats();
+				return t('settings.rag.localSummaryOn', {
+					files: stats?.fileCount ?? 0,
+					chunks: stats?.chunkCount ?? 0,
+				});
+			}
 			const count = plugin.ragIndexing?.getIndexedFileCount() ?? 0;
 			return t('settings.rag.summaryOn', { count });
 		},
 		items: [
 			{
 				name: t('settings.rag.privacyNoticeName'),
-				desc: t('settings.rag.privacyNotice'),
+				desc: isLocalRag(ctx) ? t('settings.rag.localPrivacyNotice') : t('settings.rag.privacyNotice'),
 			},
 			{
 				name: t('settings.rag.enableName'),
-				desc: t('settings.rag.enableDesc'),
+				desc: isLocalRag(ctx) ? t('settings.rag.localEnableDesc') : t('settings.rag.enableDesc'),
 				control: { type: 'toggle', key: 'ragIndexing.enabled' },
 			},
 			statusRow(ctx),
@@ -48,6 +66,7 @@ export function vaultIndexPage(ctx: SettingsContext): SettingDefinitionPage {
 					{
 						name: t('settings.rag.includeAttachmentsName'),
 						desc: t('settings.rag.includeAttachmentsDesc'),
+						visible: () => !isLocalRag(ctx),
 						control: { type: 'toggle', key: 'ragIndexing.includeAttachments' },
 					},
 					{
@@ -76,9 +95,14 @@ function statusRow(ctx: SettingsContext): SettingDefinitionRender {
 		name: t('settings.rag.statusName'),
 		visible: () => plugin.settings.ragIndexing.enabled,
 		render: (setting) => {
+			setting.setName(t('settings.rag.statusName'));
+			if (localRagProviderOf(plugin.settings)) {
+				renderLocalStatus(setting);
+				return;
+			}
+
 			const hasStore = !!plugin.settings.ragIndexing.fileSearchStoreName;
 			const indexCount = plugin.ragIndexing?.getIndexedFileCount() ?? 0;
-			setting.setName(t('settings.rag.statusName'));
 			setting.setDesc(
 				hasStore ? t('settings.rag.filesIndexed', { count: indexCount }) : t('settings.rag.notYetIndexed')
 			);
@@ -151,13 +175,119 @@ function statusRow(ctx: SettingsContext): SettingDefinitionRender {
 			});
 		},
 	};
+
+	function renderLocalStatus(setting: Parameters<SettingDefinitionRender['render']>[0]): void {
+		const local = plugin.localRagIndexing;
+		const stats = local?.getStats();
+		const mode = localModeLabel(ctx);
+		if (!local) {
+			setting.setDesc(t('settings.rag.serviceNotInitialized'));
+		} else if (!stats || stats.fileCount === 0) {
+			setting.setDesc(t('settings.rag.localStatusEmpty', { mode }));
+		} else {
+			setting.setDesc(
+				t('settings.rag.localStatus', {
+					mode,
+					files: stats.fileCount,
+					chunks: stats.chunkCount,
+					vectors: stats.vectorCount,
+				})
+			);
+		}
+
+		setting.addButton((button) => {
+			button.setButtonText(t('settings.rag.syncButton')).onClick(async () => {
+				const service = plugin.localRagIndexing;
+				if (!service) {
+					new Notice(t('settings.rag.serviceNotInitialized'));
+					return;
+				}
+				button.setButtonText(t('settings.rag.syncingButton'));
+				button.setDisabled(true);
+				try {
+					const result = await service.syncChanges((progress) => {
+						button.setButtonText(`${progress.current}/${progress.total}`);
+					});
+					new Notice(
+						t('settings.rag.syncResult', {
+							indexed: result.indexed,
+							skipped: result.skipped,
+							failed: result.failed,
+						})
+					);
+					ctx.tab.update();
+				} catch (error) {
+					new Notice(t('settings.rag.indexingFailed', { error: getErrorMessage(error) }));
+				} finally {
+					button.setButtonText(t('settings.rag.syncButton'));
+					button.setDisabled(false);
+				}
+			});
+		});
+
+		setting.addButton((button) => {
+			button.setButtonText(t('settings.rag.rebuildButton')).onClick(async () => {
+				const service = plugin.localRagIndexing;
+				if (!service) {
+					new Notice(t('settings.rag.serviceNotInitialized'));
+					return;
+				}
+				button.setButtonText(t('settings.rag.indexingButton'));
+				button.setDisabled(true);
+				try {
+					await service.clearIndex();
+					const result = await service.indexVault((progress) => {
+						button.setButtonText(`${progress.current}/${progress.total}`);
+					});
+					new Notice(
+						t('settings.rag.indexResult', {
+							indexed: result.indexed,
+							skipped: result.skipped,
+							failed: result.failed,
+						})
+					);
+					ctx.tab.update();
+				} catch (error) {
+					new Notice(t('settings.rag.indexingFailed', { error: getErrorMessage(error) }));
+				} finally {
+					button.setButtonText(t('settings.rag.rebuildButton'));
+					button.setDisabled(false);
+				}
+			});
+		});
+
+		setting.addButton((button) => {
+			button
+				.setButtonText(t('settings.rag.clearIndexButton'))
+				.setDestructive()
+				.onClick(async () => {
+					const service = plugin.localRagIndexing;
+					if (!service) {
+						new Notice(t('settings.rag.serviceNotInitialized'));
+						return;
+					}
+					button.setButtonText(t('settings.rag.clearingButton'));
+					button.setDisabled(true);
+					try {
+						await service.clearIndex();
+						new Notice(t('settings.rag.indexClearedNotice'));
+						ctx.tab.update();
+					} catch (error) {
+						new Notice(t('settings.rag.deleteIndexFailed', { error: getErrorMessage(error) }));
+					} finally {
+						button.setButtonText(t('settings.rag.clearIndexButton'));
+						button.setDisabled(false);
+					}
+				});
+		});
+	}
 }
 
 function indexNameRow(ctx: SettingsContext): SettingDefinitionRender {
 	const { plugin } = ctx;
 	return {
 		name: t('settings.rag.storeNameName'),
-		visible: () => plugin.settings.ragIndexing.enabled,
+		visible: () => plugin.settings.ragIndexing.enabled && localRagProviderOf(plugin.settings) === null,
 		render: (setting) => {
 			const storeName = plugin.settings.ragIndexing.fileSearchStoreName;
 			setting.setName(t('settings.rag.storeNameName'));
@@ -192,7 +322,7 @@ export const RAG_WRITERS: Record<string, SettingWriter> = {
 			plugin.settings.ragIndexing.enabled = true;
 			return { needsUpdate: true };
 		}
-		if (!plugin.settings.ragIndexing.fileSearchStoreName) {
+		if (localRagProviderOf(plugin.settings) !== null || !plugin.settings.ragIndexing.fileSearchStoreName) {
 			plugin.settings.ragIndexing.enabled = false;
 			return { needsUpdate: true };
 		}

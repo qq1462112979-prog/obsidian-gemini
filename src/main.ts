@@ -34,6 +34,7 @@ import { Logger } from './utils/logger';
 import { FileLogWriter } from './utils/file-log-writer';
 import { getApiKeyErrorMessage as buildApiKeyErrorMessage } from './utils/init-error-message';
 import { RagIndexingService } from './services/rag-indexing';
+import { LocalRagIndexingService } from './services/local-rag/local-rag-indexing-service';
 import { SelectionActionService } from './services/selection-action-service';
 import { MCPManager } from './mcp/mcp-manager';
 import { migrateServerEnvToSecretStorage } from './mcp/mcp-secrets';
@@ -50,9 +51,11 @@ import { BackgroundStatusBar } from './services/background-status-bar';
 import { ScheduledTaskManager } from './services/scheduled-task-manager';
 import { HookManager } from './services/hook-manager';
 import { asRecord, getRawErrorMessage } from './utils/error-utils';
+import { withTimeout } from './utils/timeout';
 import { t } from './i18n';
 import { apiKeySecretNameFor } from './api/provider-credentials';
 import { DEFAULT_OPENAI_BASE_URL } from './api/providers/openai/config';
+import { DEFAULT_OPENCODE_BASE_URL } from './api/providers/opencode/config';
 
 // Settings interfaces live in a leaf module so the rest of the codebase can
 // reference them without importing this hub file (see #1155).
@@ -96,6 +99,8 @@ const DEFAULT_SETTINGS: ObsidianGeminiSettings = {
 	openaiApiKeySecretName: '',
 	anthropicApiKeySecretName: '',
 	openrouterApiKeySecretName: '',
+	opencodeBaseUrl: DEFAULT_OPENCODE_BASE_URL,
+	opencodeApiKeySecretName: '',
 	summaryFrontmatterKey: 'summary',
 	userName: 'User',
 	chatHistory: false,
@@ -171,6 +176,13 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 		return this.app.secretStorage.getSecret(secretName) ?? '';
 	}
 
+	/** The configured OpenCode API key, mirroring `apiKey` above. */
+	get opencodeApiKey(): string {
+		const secretName = this.settings?.opencodeApiKeySecretName;
+		if (!secretName) return '';
+		return this.app.secretStorage.getSecret(secretName) ?? '';
+	}
+
 	/** The optional Ollama API key (Ollama Cloud), mirroring `apiKey` above. */
 	get ollamaApiKey(): string {
 		const secretName = this.settings?.ollamaApiKeySecretName;
@@ -209,6 +221,7 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 	public logger!: Logger;
 	public fileLogWriter: FileLogWriter | null = null;
 	public ragIndexing: RagIndexingService | null = null;
+	public localRagIndexing: LocalRagIndexingService | null = null;
 	public selectionActionService!: SelectionActionService;
 	public mcpManager: MCPManager | null = null;
 	public skillManager!: SkillManager;
@@ -239,8 +252,11 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 	private previousOpenaiApiKey: string = '';
 	private previousAnthropicApiKey: string = '';
 	private previousOpenrouterApiKey: string = '';
+	private previousOpencodeApiKey: string = '';
 	private previousOllamaApiKey: string = '';
 	private previousRagEnabled: boolean = false;
+	/** Last RAG provider+embedding model, compared so RAG model changes re-init the index service. */
+	private previousRagRoute: string = '';
 	/**
 	 * Serialized provider routing (default provider + every feature's resolved
 	 * provider). Compared rather than `settings.defaultProvider` alone so that
@@ -252,6 +268,7 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 	private previousOllamaBaseUrl: string = '';
 	private previousCustomBaseUrl: string = '';
 	private previousOpenaiBaseUrl: string = '';
+	private previousOpencodeBaseUrl: string = '';
 	private previousHooksEnabled: boolean = false;
 	/**
 	 * The state-folder setting as of the last successful init. Compared in
@@ -297,9 +314,11 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 		// Initialize lifecycle service
 		this.lifecycle = new LifecycleService(this);
 
-		// Try to setup the plugin, but don't fail if API key is missing
+		// Try to setup the plugin, but never let a stalled network request hang
+		// onload() — Obsidian waits for onload() to settle before persisting the
+		// enabled state in community-plugins.json and exposing plugin commands.
 		try {
-			await this.lifecycle.setup();
+			await withTimeout(this.lifecycle.setup(), 10000, 'Gemini Scribe startup');
 			this.markInitialized();
 		} catch (error) {
 			this.logger.error('Failed to initialize Gemini Scribe:', error);
@@ -315,7 +334,11 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 		// The declarative settings tab was evaluated before `lifecycle.setup()`
 		// created the model manager and registered tools; rebuild it so the
 		// provider cards and tool-permission rows reflect the loaded state.
-		this.settingTab.update();
+		try {
+			this.settingTab.update();
+		} catch (error) {
+			this.logger.warn('Failed to refresh settings tab during startup:', error);
+		}
 
 		// Only run the deferred initialization after a successful setup. When
 		// setup() fails (e.g. an exception mid-phase), FolderInitializer may not
@@ -358,6 +381,12 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 		this.lastInitAttemptFingerprint = this.initAttemptFingerprint();
 	}
 
+	/** RAG provider + embedding model fingerprint; a change re-initializes the RAG service. */
+	private ragRouteKey(): string {
+		const rag = this.settings.features?.rag;
+		return `${rag?.provider ?? 'none'}:${rag?.model ?? ''}`;
+	}
+
 	/**
 	 * Deterministic, non-invertible change-detection token for a credential
 	 * value — a 32-bit FNV-1a of the key string, hex-encoded. Two keys with
@@ -394,6 +423,7 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 			openai: this.openaiApiKey,
 			anthropic: this.anthropicApiKey,
 			openrouter: this.openrouterApiKey,
+			opencode: this.opencodeApiKey,
 		};
 		const apiKey = chatProvider === 'none' ? this.apiKey : keyByProvider[chatProvider];
 		return {
@@ -426,6 +456,7 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 			openai: this.settings.openaiBaseUrl,
 			anthropic: undefined,
 			openrouter: undefined,
+			opencode: this.settings.opencodeBaseUrl,
 		};
 		const baseUrl = chatProvider === 'none' ? this.settings.customBaseUrl : baseUrlByProvider[chatProvider];
 		return `${chatProvider}:${credToken}:${baseUrl ?? ''}`;
@@ -449,12 +480,15 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 		this.previousOpenaiApiKey = this.openaiApiKey;
 		this.previousAnthropicApiKey = this.anthropicApiKey;
 		this.previousOpenrouterApiKey = this.openrouterApiKey;
+		this.previousOpencodeApiKey = this.opencodeApiKey;
 		this.previousOllamaApiKey = this.ollamaApiKey;
 		this.previousRagEnabled = this.settings.ragIndexing.enabled;
+		this.previousRagRoute = this.ragRouteKey();
 		this.previousRoutingKey = routingKey(this.settings);
 		this.previousOllamaBaseUrl = this.settings.ollamaBaseUrl;
 		this.previousCustomBaseUrl = this.settings.customBaseUrl;
 		this.previousOpenaiBaseUrl = this.settings.openaiBaseUrl;
+		this.previousOpencodeBaseUrl = this.settings.opencodeBaseUrl;
 		this.previousHooksEnabled = this.settings.hooksEnabled;
 		this.previousHistoryFolder = this.settings.historyFolder;
 	}
@@ -742,6 +776,7 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 				this.previousOpenaiApiKey !== this.openaiApiKey ||
 				this.previousAnthropicApiKey !== this.anthropicApiKey ||
 				this.previousOpenrouterApiKey !== this.openrouterApiKey ||
+				this.previousOpencodeApiKey !== this.opencodeApiKey ||
 				this.previousOllamaApiKey !== this.ollamaApiKey);
 		// Any change to *which provider serves which use case* re-inits: tool
 		// registration, RAG, and image generation are all keyed off the resolved
@@ -764,6 +799,10 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 			// eslint-disable-next-line no-restricted-syntax -- default-settings seed / credential plumbing predating the registry; cleared as #1308/#703 land
 			isProviderActive(this.settings, 'openai') &&
 			this.previousOpenaiBaseUrl !== this.settings.openaiBaseUrl;
+		const opencodeBaseUrlChanged =
+			this.isGeminiInitialized &&
+			isProviderActive(this.settings, 'opencode') &&
+			this.previousOpencodeBaseUrl !== this.settings.opencodeBaseUrl;
 		// A chat provider that needs no key (Ollama) can initialize on the
 		// provider switch alone; other features routed to a cloud provider
 		// degrade gracefully without one rather than blocking init. The
@@ -796,6 +835,7 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 			ollamaUrlChanged ||
 			customBaseUrlChanged ||
 			openaiBaseUrlChanged ||
+			opencodeBaseUrlChanged ||
 			historyFolderChanged ||
 			needsInit
 		) {
@@ -834,15 +874,20 @@ export default class ObsidianGemini extends Plugin implements ObsidianGeminiApi 
 
 		// Handle RAG indexing state changes independently of full re-initialization
 		if (this.isGeminiInitialized && this.app.workspace.layoutReady) {
+			const currentRagRoute = this.ragRouteKey();
 			const ragStateChanged = this.previousRagEnabled !== this.settings.ragIndexing.enabled;
-			if (ragStateChanged) {
+			const ragRouteChanged = this.previousRagRoute !== currentRagRoute;
+			if (ragStateChanged || ragRouteChanged) {
 				const nextRagEnabled = this.settings.ragIndexing.enabled;
 				await this.lifecycle.initializeRagIndexing();
 
-				// Advance tracker only if runtime state now matches requested state
-				const transitioned = nextRagEnabled ? this.ragIndexing !== null : this.ragIndexing === null;
+				// Advance trackers only if runtime state now matches requested state
+				const transitioned = nextRagEnabled
+					? this.ragIndexing !== null || this.localRagIndexing !== null
+					: this.ragIndexing === null && this.localRagIndexing === null;
 				if (transitioned) {
 					this.previousRagEnabled = nextRagEnabled;
+					this.previousRagRoute = currentRagRoute;
 				}
 			}
 		}

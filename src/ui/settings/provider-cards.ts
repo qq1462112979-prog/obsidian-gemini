@@ -13,7 +13,10 @@ import { getErrorMessage } from '../../utils/error-utils';
 import { getCapabilities, type ModelProvider } from '../../api/providers/registry';
 import { providerConnection, providerMissingKey } from '../../api/provider-status';
 import { DEFAULT_OLLAMA_BASE_URL, isOllamaCloudEndpoint } from '../../api/providers/ollama/config';
+import { DEFAULT_OPENAI_BASE_URL } from '../../api/providers/openai/config';
+import { DEFAULT_OPENCODE_BASE_URL } from '../../api/providers/opencode/config';
 import { featuresUsing } from '../../api/feature-routing';
+import { mergeProviderModels } from '../../models';
 import type { SettingsContext } from './context';
 import { readSettingPath } from './paths';
 import { includesLine, usedByLine, providerCardDisplay } from './display-values';
@@ -27,11 +30,16 @@ export type AuthRow =
 				| 'openaiApiKeySecretName'
 				| 'anthropicApiKeySecretName'
 				| 'openrouterApiKeySecretName'
+				| 'opencodeApiKeySecretName'
 				| 'ollamaApiKeySecretName';
 			/** Row description override; defaults to the generic "saved in secret storage" line. */
 			descKey?: TranslationKey;
 	  }
-	| { kind: 'baseUrl'; settingsKey: 'customBaseUrl' | 'ollamaBaseUrl' | 'openaiBaseUrl'; optional: boolean };
+	| {
+			kind: 'baseUrl';
+			settingsKey: 'customBaseUrl' | 'ollamaBaseUrl' | 'openaiBaseUrl' | 'opencodeBaseUrl';
+			optional: boolean;
+	  };
 
 export interface ProviderCardSpec {
 	id: ModelProvider;
@@ -79,6 +87,14 @@ export const PROVIDER_CARDS: ProviderCardSpec[] = [
 		id: 'openrouter',
 		labelKey: 'settings.providers.shortLabel.openrouter',
 		auth: [{ kind: 'secret', settingsKey: 'openrouterApiKeySecretName' }],
+	},
+	{
+		id: 'opencode',
+		labelKey: 'settings.providers.shortLabel.opencode',
+		auth: [
+			{ kind: 'secret', settingsKey: 'opencodeApiKeySecretName' },
+			{ kind: 'baseUrl', settingsKey: 'opencodeBaseUrl', optional: true },
+		],
 	},
 ];
 
@@ -160,6 +176,11 @@ function loadModelCount(ctx: SettingsContext, id: ModelProvider, userInitiated: 
 					);
 				}
 			}
+			// Keep the global model list in sync immediately, even when no feature
+			// routes to this provider yet: the Features page's model picker reads
+			// from it, and a card refresh/edit is how a custom provider's catalog
+			// gets discovered before the user assigns it.
+			if (models.length > 0) mergeProviderModels(id, models);
 			modelCountCache.set(id, { total: models.length, cloud: models.filter((m) => m.remoteHost).length });
 			// The model count is a plain `desc` string, not a `displayValue`/`status`
 			// function — `refreshDomState()` only re-evaluates those in place, so
@@ -232,21 +253,70 @@ function authRows(ctx: SettingsContext, spec: ProviderCardSpec): SettingDefiniti
 				},
 			};
 		}
+		const defaultUrlMap: Record<Extract<AuthRow, { kind: 'baseUrl' }>['settingsKey'], string> = {
+			customBaseUrl: 'https://generativelanguage.googleapis.com',
+			ollamaBaseUrl: DEFAULT_OLLAMA_BASE_URL,
+			openaiBaseUrl: DEFAULT_OPENAI_BASE_URL,
+			opencodeBaseUrl: DEFAULT_OPENCODE_BASE_URL,
+		};
+		const defaultUrl = defaultUrlMap[row.settingsKey];
+		const prefillDefault = row.settingsKey !== 'customBaseUrl';
+		const desc =
+			row.settingsKey === 'opencodeBaseUrl'
+				? t('settings.providers.opencodeBaseUrlDesc')
+				: row.optional
+					? t('settings.providers.baseUrlOptionalDesc')
+					: t('settings.providers.baseUrlRequiredDesc');
+
 		return {
 			name: t('settings.providers.baseUrlName'),
-			desc: row.optional ? t('settings.providers.baseUrlOptionalDesc') : t('settings.providers.baseUrlRequiredDesc'),
-			control: {
-				type: 'text',
-				key: row.settingsKey,
-				placeholder: t('settings.providers.baseUrlPlaceholder'),
-				validate: (value) => {
-					if (!value && row.optional) return;
-					try {
-						new URL(value);
-					} catch {
-						return t('settings.providers.baseUrlInvalid');
+			desc,
+			render: (setting) => {
+				setting.settingEl.addClass('gemini-base-url-setting');
+				const stored = ((readSettingPath(plugin.settings, row.settingsKey) as string) ?? '').trim();
+				const initialValue = stored || (prefillDefault ? defaultUrl : '');
+				let draft = initialValue;
+
+				const commit = async () => {
+					const trimmed = draft.trim();
+					if (trimmed) {
+						try {
+							new URL(trimmed);
+						} catch {
+							new Notice(t('settings.providers.baseUrlInvalid'));
+							return;
+						}
+					} else if (!row.optional) {
+						new Notice(t('settings.providers.baseUrlInvalid'));
+						return;
 					}
-				},
+					const valueToSave = trimmed || (prefillDefault ? defaultUrl : '');
+					if (valueToSave === ((readSettingPath(plugin.settings, row.settingsKey) as string) ?? '')) {
+						return;
+					}
+					await ctx.tab.setControlValue(row.settingsKey, valueToSave);
+					invalidateModelCount(spec.id);
+					ctx.tab.update();
+				};
+
+				setting.addText((text) => {
+					text.inputEl.addClass('gemini-base-url-input');
+					text
+						.setPlaceholder(defaultUrl)
+						.setValue(initialValue)
+						.onChange((value) => {
+							draft = value;
+						});
+					text.inputEl.addEventListener('blur', () => {
+						void commit();
+					});
+					text.inputEl.addEventListener('keydown', (evt) => {
+						if (evt.key === 'Enter') {
+							evt.preventDefault();
+							text.inputEl.blur();
+						}
+					});
+				});
 			},
 		};
 	});

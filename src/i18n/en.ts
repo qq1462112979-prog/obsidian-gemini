@@ -125,6 +125,15 @@ export const en = {
 		context:
 			'Dropdown option label for the OpenRouter cloud provider, a gateway that serves many vendors\' models through one API key. "OpenRouter" is a product name.',
 	},
+	'settings.general.providerOptionOpencode': {
+		message: 'OpenCode (cloud)',
+		context: 'Dropdown option label for the OpenCode inference cloud provider. "OpenCode" is a product name.',
+	},
+	'notice.main.noApiKeyOpencode': {
+		message: 'No OpenCode API key configured. Open Settings → Gemini Scribe to add one.',
+		context:
+			'Error notice when the user has not configured an OpenCode API key yet. "Gemini Scribe" is the plugin name and stays untranslated.',
+	},
 	'settings.general.modelListUpdated': {
 		message: 'Model list updated: {count} models.',
 		context: 'Notice after a successful Gemini model list refresh. {count} is the number of models (0 or 2+).',
@@ -302,6 +311,11 @@ export const en = {
 		context:
 			'Label appended to a compatible-server model in the image-generation picker when the server catalog does not report whether that model supports image generation.',
 	},
+	'settings.features.useCustomModel': {
+		message: 'Use custom model: {model}',
+		context:
+			'Suggestion shown at the end of the model picker when the typed query is not an existing model id. {model} is the typed model id and stays untranslated.',
+	},
 	'settings.features.off': {
 		message: 'Off',
 		context: 'Displayed value for a Feature row that is deliberately not routed to any provider.',
@@ -322,7 +336,26 @@ export const en = {
 	'settings.features.fileSearch': {
 		message: 'Google File Search',
 		context:
-			'Displayed value for the Vault search index feature, which has no separate model setting of its own. "Google File Search" is a product name.',
+			'Displayed value for the Vault search index feature when routed to Gemini, which uses Google File Search. "Google File Search" is a product name.',
+	},
+	'settings.features.embeddingModel': {
+		message: 'Embedding model (optional)',
+		context:
+			'Label for the model picker on the Vault search index feature page when a local RAG provider is selected. Empty means pure-local BM25; picking a model enables hybrid search.',
+	},
+	'settings.features.ragLocalOnly': {
+		message: 'Local Full-Text Only (BM25, no API)',
+		context:
+			'Pinned option in the Vault search index embedding-model picker. Selecting it keeps the index in zero-API BM25 full-text mode.',
+	},
+	'settings.features.ragBm25Summary': {
+		message: 'BM25 local full-text',
+		context: 'Displayed value for the Vault search index feature when local BM25 mode is active (no embedding model).',
+	},
+	'settings.features.ragHybridSummary': {
+		message: '{model} (hybrid index)',
+		context:
+			'Displayed value for the Vault search index feature when local hybrid search is active. {model} is the chosen embedding model id.',
 	},
 	'settings.features.label.chat': {
 		message: 'Chat and agent',
@@ -3269,6 +3302,11 @@ export const en = {
 		context:
 			'Error shown when an OpenRouter-routed feature runs with no model configured. "settings" is Obsidian\'s settings window.',
 	},
+	'provider.opencode.noModelSelected': {
+		message: 'No OpenCode model selected. Choose a model in settings.',
+		context:
+			'Error shown when an OpenCode-routed feature runs with no model configured. "settings" is Obsidian\'s settings window.',
+	},
 	'provider.openrouter.noImageData': {
 		message: 'OpenRouter returned no image data.',
 		context: 'Error shown when an OpenRouter image-generation response contains no base64-encoded image.',
@@ -3805,6 +3843,66 @@ export const en = {
 		message: 'Off',
 		context: 'Displayed-value summary on the Vault search index page-link row when indexing is disabled.',
 	},
+	'settings.rag.localPrivacyNotice': {
+		message:
+			'BM25 mode indexes notes locally with zero network calls. Hybrid mode sends note chunks to your configured embedding endpoint.',
+		context: 'Privacy notice shown on the Vault search index page when a local RAG provider is selected.',
+	},
+	'settings.rag.localEnableDesc': {
+		message:
+			'Build a local search index of your notes. Leave the embedding model empty for zero-API BM25 search, or pick an embedding model for hybrid search.',
+		context: 'Description under the enable toggle on the Vault search index page for local RAG providers.',
+	},
+	'settings.rag.localSummaryOn': {
+		message: 'On · {files} files · {chunks} chunks',
+		context:
+			'Displayed-value summary on the Vault search index page-link row when local RAG is enabled. {files} and {chunks} are counts.',
+	},
+	'settings.rag.localStatusEmpty': {
+		message: 'Mode: {mode} · Not yet indexed.',
+		context:
+			'Status text for local RAG before the vault has been indexed. {mode} is the translated BM25 or hybrid mode label.',
+	},
+	'settings.rag.localStatus': {
+		message: 'Mode: {mode} · {files} files · {chunks} chunks · {vectors} vectors',
+		context: 'Status text for local RAG showing index mode and counts. {mode} is translated; the rest are numbers.',
+	},
+	'settings.rag.localModeBm25': {
+		message: 'BM25 local full-text',
+		context: 'Local RAG index mode label for pure-local BM25 full-text search.',
+	},
+	'settings.rag.localModeHybrid': {
+		message: 'Hybrid (BM25 + embeddings)',
+		context: 'Local RAG index mode label for hybrid BM25 plus embedding-vector search.',
+	},
+	'settings.rag.syncButton': {
+		message: 'Sync',
+		context: 'Button on the Vault search index page that incrementally syncs changed notes into the local index.',
+	},
+	'settings.rag.syncingButton': {
+		message: 'Syncing…',
+		context: 'Button label shown while the local RAG index is syncing.',
+	},
+	'settings.rag.rebuildButton': {
+		message: 'Rebuild',
+		context: 'Button on the Vault search index page that clears and rebuilds the local index from scratch.',
+	},
+	'settings.rag.clearIndexButton': {
+		message: 'Clear index',
+		context: 'Destructive button on the Vault search index page that deletes the local index.',
+	},
+	'settings.rag.clearingButton': {
+		message: 'Clearing…',
+		context: 'Button label shown while the local RAG index is being cleared.',
+	},
+	'settings.rag.syncResult': {
+		message: 'Synced: {indexed} updated, {skipped} unchanged, {failed} failed.',
+		context: 'Notice shown after a local RAG sync run completes, summarizing the outcome.',
+	},
+	'settings.rag.indexClearedNotice': {
+		message: 'Local search index cleared.',
+		context: 'Notice shown after the local search index is cleared.',
+	},
 
 	// -- Tool permissions page --
 	'settings.tools.presetName': {
@@ -3893,6 +3991,11 @@ export const en = {
 		context:
 			'Short provider name for OpenRouter, used on its provider card and in routing rows. "OpenRouter" is a product name.',
 	},
+	'settings.providers.shortLabel.opencode': {
+		message: 'OpenCode',
+		context:
+			'Short provider name for OpenCode, used on its provider card and in routing rows. "OpenCode" is a product name.',
+	},
 	'settings.providers.cardNameGemini': {
 		message: 'Google Gemini',
 		context: 'Title of the Gemini provider card on the Providers settings page. "Google Gemini" is a product name.',
@@ -3918,6 +4021,11 @@ export const en = {
 	'settings.providers.baseUrlOptionalDesc': {
 		message: 'Leave blank to use the default endpoint.',
 		context: 'Row description for an optional base-URL field (Gemini, OpenAI).',
+	},
+	'settings.providers.opencodeBaseUrlDesc': {
+		message:
+			'Default: https://opencode.ai/inference/openai/v1. Short plan roots (https://opencode.ai/inference or https://opencode.ai/inference/go) auto-append /openai/v1.',
+		context: 'Row description for the OpenCode base-URL field explaining Balance and Go endpoint normalization.',
 	},
 	'settings.providers.baseUrlRequiredDesc': {
 		message: 'Address of the local server this provider talks to.',
